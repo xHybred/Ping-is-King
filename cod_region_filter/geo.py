@@ -14,18 +14,22 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import queue
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 
 BASE = "https://ipwho.is"
 FIELDS = (
     "success,country,country_code,region,region_code,city,latitude,longitude,connection"
 )
-BATCH = 20
+# A failed lookup is tried again this much later, doubling each time.
+RETRY_S = 30.0
+RETRY_MAX_S = 1800.0
+# The service answered but has no city; asking again soon only uses up the quota.
+RETRY_NO_CITY_S = 6 * 3600.0
 MIN_INTERVAL_S = 0.25
 RATE_LIMIT_S = 300.0
 
@@ -55,23 +59,9 @@ def _fetch(ip: str, timeout: float) -> dict | None:
         return _normalise(json.loads(resp.read().decode()))
 
 
-def lookup(cidrs: list[str], timeout: float = 8.0) -> dict[str, dict]:
-    out: dict[str, dict] = {}
-    for cidr in cidrs:
-        net = ipaddress.ip_network(cidr, strict=False)
-        probe = str(net.network_address + 1)
-        try:
-            result = _fetch(probe, timeout)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 429:
-                raise
-            continue
-        except (urllib.error.URLError, OSError, ValueError):
-            continue
-        if result:
-            out[cidr] = result
-        time.sleep(MIN_INTERVAL_S)
-    return out
+def lookup(cidr: str, timeout: float = 8.0) -> dict | None:
+    net = ipaddress.ip_network(cidr, strict=False)
+    return _fetch(str(net.network_address + 1), timeout)
 
 
 def lookup_self(timeout: float = 8.0) -> dict | None:
@@ -93,69 +83,79 @@ def lookup_self(timeout: float = 8.0) -> dict | None:
 
 
 class GeoWorker(threading.Thread):
-    def __init__(self, on_result, log=None) -> None:
+    def __init__(self, on_result, log=None, fetch=lookup) -> None:
         super().__init__(name="geo", daemon=True)
-        self._queue: queue.Queue[str] = queue.Queue()
-        self._seen: set[str] = set()
         self._on_result = on_result
         self._log = log or (lambda *_: None)
+        self._fetch = fetch
         self._stop_event = threading.Event()
-        self._last_call = 0.0
-        self._lock = threading.Lock()
+        self._ready = threading.Condition()
+        self._queue: deque[str] = deque()
+        self._busy: set[str] = set()
+        self._failures: dict[str, tuple[int, float]] = {}
 
-    def submit(self, cidrs: list[str]) -> None:
-        with self._lock:
-            for cidr in cidrs:
-                if cidr not in self._seen:
-                    self._seen.add(cidr)
-                    self._queue.put(cidr)
+    def submit(self, cidrs: list[str], now: float | None = None) -> None:
+        """Queue ranges, most urgent first. Repeats are ignored."""
+        now = time.monotonic() if now is None else now
+        with self._ready:
+            fresh = [
+                cidr
+                for cidr in cidrs
+                if cidr not in self._busy
+                and now >= self._failures.get(cidr, (0, 0.0))[1]
+            ]
+            self._busy.update(fresh)
+            # The newest range is the one the player is connecting to.
+            self._queue.extendleft(reversed(fresh))
+            if fresh:
+                self._ready.notify()
 
     def stop(self) -> None:
         self._stop_event.set()
+        with self._ready:
+            self._ready.notify_all()
 
     def run(self) -> None:
         while not self._stop_event.is_set():
-            batch: list[str] = []
-            try:
-                batch.append(self._queue.get(timeout=1.0))
-            except queue.Empty:
-                continue
-            while len(batch) < BATCH:
-                try:
-                    batch.append(self._queue.get_nowait())
-                except queue.Empty:
-                    break
+            with self._ready:
+                while not self._queue and not self._stop_event.is_set():
+                    self._ready.wait()
+                if self._stop_event.is_set():
+                    return
+                cidr = self._queue.popleft()
+            self.locate(cidr)
+            self._stop_event.wait(MIN_INTERVAL_S)
 
-            wait = MIN_INTERVAL_S - (time.monotonic() - self._last_call)
-            if wait > 0:
-                self._stop_event.wait(wait)
-            if self._stop_event.is_set():
-                return
-
-            try:
-                self._last_call = time.monotonic()
-                results = lookup(batch)
-            except urllib.error.HTTPError as exc:
-                if exc.code == 429:
-                    # Free tier resets daily. Retrying immediately only deepens
-                    # the limit, so park the queue until the next window.
-                    self._log("geolocation rate limit reached; pausing lookups")
-                    self._stop_event.wait(RATE_LIMIT_S)
-                else:
-                    self._log(f"geolocation failed: {exc}")
-                with self._lock:
-                    for cidr in batch:
-                        self._seen.discard(cidr)
-                continue
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    def locate(self, cidr: str, now: float | None = None) -> bool:
+        """Look one range up and hand the result over at once."""
+        pause = 0.0
+        result = None
+        try:
+            result = self._fetch(cidr)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                self._log("geolocation rate limit reached; pausing lookups")
+                pause = RATE_LIMIT_S
+            else:
                 self._log(f"geolocation failed: {exc}")
-                with self._lock:
-                    for cidr in batch:
-                        self._seen.discard(cidr)
-                continue
-
-            for cidr, res in results.items():
-                try:
-                    self._on_result(cidr, res)
-                except Exception as exc:  # never kill the worker on a consumer bug
-                    self._log(f"geolocation apply failed: {exc}")
+        except Exception as exc:  # a truncated or malformed reply, or no network
+            self._log(f"geolocation failed: {exc}")
+        if result:
+            try:
+                self._on_result(cidr, result)
+            except Exception as exc:  # never kill the worker on a consumer bug
+                self._log(f"geolocation apply failed: {exc}")
+        now = time.monotonic() if now is None else now
+        with self._ready:
+            self._busy.discard(cidr)
+            if result and result.get("city"):
+                self._failures.pop(cidr, None)
+            elif result:
+                self._failures[cidr] = (1, now + RETRY_NO_CITY_S)
+            else:
+                count = self._failures.get(cidr, (0, 0.0))[0] + 1
+                delay = min(RETRY_S * 2 ** (count - 1), RETRY_MAX_S)
+                self._failures[cidr] = (count, now + delay)
+        if pause:
+            self._stop_event.wait(pause)
+        return bool(result)

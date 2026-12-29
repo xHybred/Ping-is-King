@@ -9,11 +9,12 @@
 I built this because the game kept putting me on servers I did not want, and
 there was no setting to change that. COD Ping King (PiK) filters Call of Duty's
 network traffic on Windows: you choose the regions you will play on, and
-connections to catalogued server ranges elsewhere are blocked.
+the game cannot reach servers elsewhere.
 
-It is not a VPN, and it does not modify the game or read its memory. It observes
-the game's network traffic with ETW and blocks server ranges you do not want with
-Windows Firewall rules. There is no kernel driver and no packet interception.
+It is not a VPN, and it does not modify the game or read its memory. It watches
+the game's network traffic with ETW and blocks servers through the Windows
+Filtering Platform, the same layer Windows Firewall runs on. It installs no
+driver.
 
 <p align="center">
   <a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="Dashboard showing the current match and recent servers" width="100%"></a>
@@ -22,24 +23,23 @@ Windows Firewall rules. There is no kernel driver and no packet interception.
 ## What it does
 
 - Allow or block regions, or set a radius around your home.
-- Block a match's server with one click. It becomes a /24 deny rule that the
-  next firewall sync applies.
+- Block a match's server with one click. Its /24 range is cut off within about a
+  second.
 - Authentication, lobby, ownership and CDN endpoints are always allowed and stay
   out of the server lists.
 - Streamer mode hides your location and server addresses for screenshots and
   recordings. Closing the window keeps filtering in the tray.
 
-It does not change how the game rates you, only which servers are reachable.
-Ranges the catalog has not located yet cannot be blocked; widen the radius or add
-a region if the list is too tight.
+It does not change how the game rates you, only which servers are reachable. If
+searches take too long, widen the radius or add a region.
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
 - WebView2. Windows 11 ships with it; on Windows 10 it usually arrives with Edge.
   If the window opens blank, install the WebView2 Runtime from Microsoft.
-- Administrator rights. Windows Firewall rules and traffic observation need
-  them, and the app asks on launch.
+- Administrator rights, for watching traffic and blocking servers. The app asks
+  on launch.
 - Call of Duty installed. Any title from Modern Warfare (2019) onward: the app
   matches `cod.exe`, `vanguard.exe` and prefixed builds such as `cod25-cod.exe`,
   so future prefixed builds are still detected.
@@ -99,9 +99,7 @@ is sent.
 The wizard lists the regions it recommends, with ping where it has a
 measurement. Click **Use recommended** to allow them all; you can fine-tune the
 list later on Regions. That switches the policy to allowlist mode and blocks
-catalogued servers outside those regions. Ranges the catalog has not located
-yet cannot be blocked, so widen the radius or add a region if the list is too
-tight.
+servers outside those regions.
 
 <a href="docs/screenshots/setup-3.png"><img src="docs/screenshots/setup-3.png" alt="Setup step 3: recommended regions" width="100%"></a>
 
@@ -113,8 +111,8 @@ Start the game and play a match.
 
 The dashboard shows filtering state, the current server with its city and
 provider, the deciding rule, latency and packet counts, and recent matches.
-Latency is an estimate from reply timing. A server cannot reply faster than its
-tick rate, so the number bottoms out near 16 ms even when the route is longer.
+Latency comes from the pings the game sends to a datacenter before you join, so
+it stays empty for a datacenter the game never pinged.
 **Block** adds a match's server to the deny list; the same button turns into
 **Unblock**.
 
@@ -174,22 +172,20 @@ hidden. **Filter when the app starts** restores the last pause state.
 options** restores it. Regions and provider rules are not touched.
 
 **Rules and data** combines policy export and import with catalog refresh, CSV
-and discovered-server export, the data folder, the firewall rule cleanup and
-catalog reset. The firewall cleanup only works while filtering is paused, and it
-removes rules a crash left behind.
+and discovered-server export, the data folder and catalog reset.
 
 <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" alt="Settings screen" width="100%"></a>
 
 ### Diagnostics
 
 Diagnostics lists version, elevation, traffic capture state,
-watched ports, firewall rule count, observed packet rate, service pins, policy
+watched ports, number of blocked ranges, observed packet rate, service pins, policy
 mode and match count. Copy diagnostics, Copy log, Open log folder and Export
-diagnostics sit at the top; Export writes the same text to Documents. Endpoints
-outside policy this session are in their own table with reason and time.
+diagnostics sit at the top; Export writes the same text to Documents. Servers
+blocked this session are in their own table with reason and time.
 
 The log records startup settings, policy loads and saves, match starts and ends,
-and endpoints outside policy. Scan bursts are collapsed into one line, and Copy log
+and blocked servers. Scan bursts are collapsed into one line, and Copy log
 includes the previous rotation when the current file is short.
 
 Ctrl+1 through Ctrl+6 switch screens, Ctrl+F focuses search, and Ctrl+Alt+P
@@ -199,10 +195,11 @@ toggles filtering without leaving the game.
 
 ## How a server is blocked
 
-The app does not intercept packets. It observes UDP sends and receives from the
-game with ETW, the same event source Windows uses for its own network counters,
-and enforces the policy with outbound and inbound Windows Firewall rules scoped
-to the game executable.
+The app reads the game's UDP sends and receives from ETW, the event source
+Windows uses for its own network counters, and hands Windows a list of ranges the
+game may not talk to. Windows drops those packets in both directions and reports
+each drop back, so a server is only shown as blocked after packets to it were
+really dropped.
 
 Every endpoint is classified in this order:
 
@@ -215,37 +212,23 @@ Every endpoint is classified in this order:
 5. **Ping limit** - optional maximum estimated RTT.
 6. **Default** - allow or deny endpoints that are not in the catalog.
 
-The catalog is grouped into clusters. When the policy or catalog changes, the
-app rebuilds block rules for every range the rules reject, so the change reaches
-Windows Firewall without a restart. The rules are UDP only, apply only to the
-game's process, and are batched into fixed-size sets because writing one rule
-per region took long enough to time out on a full catalog.
+Every range with a known location is blocked before the game contacts it. That
+includes whole Vultr and Google Cloud datacenters, whose ranges those companies
+publish. A change to your rules or to the catalog takes effect within about a
+second, including on a server you are connected to.
 
-Rules exist in both directions. Outbound rules keep the game from reaching a
-blocked range, and inbound rules cut a session that was already connected before
-the rule set was written.
+A server nobody has located yet is let through until it looks like a real
+session. If the unclassified rule is set to deny, that address is then blocked on
+its own while the app looks up where it is.
 
-Because the rules only cover catalogued ranges, an address that is not in the
-catalog can still receive the first packets. Once it is located and the rules
-sync, later traffic is dropped and the game sees a timeout. Ranges with no
-location never enter a rule, so they pass; that is the price of not
-intercepting.
+Lobby and voice ports (3074, 3478, 4379-4380 and 27000-27199) stay open on ranges
+that are only outside your allowlist, because relays share hosts with match
+servers. A deny rule closes every port.
 
-Catalogued service ranges are left out of block lists, because Windows Firewall
-checks block rules before allow rules and an allow rule cannot override a block.
-
-Rules are named `COD Ping King Block ...`, visible in Windows Firewall, and
-disabled when filtering stops or the app exits. They are not deleted on a normal
-exit, so the next launch re-enables the same set instead of rebuilding thousands
-of addresses. The last game executable is remembered so that happens before the
-game starts. New rules are written before old ones are pruned, which keeps a slow
-cleanup from leaving the machine unprotected. The installer and uninstaller
-delete rules from an older build, and the **Remove firewall rules** button
-deletes the current ones outright.
-
-Without packet interception there are no driver counters. Packet counts and the
-ping estimate come from ETW events, and a verdict only decides whether a range
-goes into a firewall rule. There is no packet to hold.
+The filters apply to the game's executable alone and exist only while the app
+runs: Windows removes them when it exits, even after a crash. The game's location
+is remembered, so blocking is already on when the game starts. Rules that 2.1.4
+and earlier left in Windows Firewall are deleted on the first launch.
 
 ## Server data
 
@@ -254,7 +237,14 @@ The bundled catalog comes from two community lists,
 [cod-server-list](https://github.com/zFF2/cod-server-list), plus whatever the
 app observes on your machine. The snapshot was built in October 2026 and located
 at build time; newly observed ranges are looked up with
-[ipwho.is](https://ipwho.is). Nearby addresses are grouped into clusters, and a
+[ipwho.is](https://ipwho.is).
+
+Vultr and Google Cloud publish where each of their ranges is hosted. The app
+downloads both lists once a week, and they take precedence over the community
+lists and lookups. Amazon and Microsoft ranges rely on the community lists and
+lookups.
+
+Nearby addresses are grouped into clusters, and a
 cluster is what you allow or deny.
 
 cod-server-list also records the ASN and organisation for each address, so most
@@ -263,7 +253,7 @@ from the build-time lookup. Names are collapsed onto the four families that host
 most Call of Duty servers (Google Cloud, Microsoft Azure, Amazon Web Services,
 Vultr) plus the smaller hosts that appear in the lists.
 
-**Settings -> Update from public lists** pulls the current versions and merges new
+**Settings -> Update from public lists** pulls all four lists and merges new
 ranges without overwriting what the app has already learned.
 
 ## Privacy and streamer mode
@@ -283,9 +273,15 @@ Filtering and region selection keep working. Policy editing and export are
 disabled while it is on because the YAML contains your coordinates. Turn streamer
 mode on after setup; the wizard needs your real location.
 
-The app talks to two services, both optional: ipwho.is for location lookups
-(home and newly observed ranges) and GitHub for public list updates and release
-checks. Location lookups also return the network operator for that address, which
+The app talks to these services:
+
+- ipwho.is for location lookups (home and newly observed ranges),
+- geofeed.constant.com (Vultr) and www.gstatic.com (Google) for their range
+  lists,
+- GitHub for public list updates and release checks.
+
+Turning off **Resolve new endpoints** in Settings also stops the weekly range downloads.
+Location lookups also return the network operator for that address, which
 is how the Servers screen knows who hosts it. There is no telemetry and no
 account.
 
@@ -312,16 +308,14 @@ runs elevated.
 works: it falls back to the nearest regions, or the densest ones when no home is
 set. Run **Settings -> Update from public lists** for better data.
 
-**Stuck searching.** Check that at least one region is still allowed. Ranges the
-catalog has not located cannot be blocked, so widening the radius or adding a
-region is the fix when nothing nearby is allowed. If the game keeps finding the
+**Stuck searching.** Check that at least one region is still allowed, then widen
+the radius or add a region. If the game keeps finding the
 same blocked city, the dashboard banner offers to allow it or pause filtering.
 
 **Stuck on "Waiting for relay".** Relay and lobby hosts run on the same hosting
-providers as match servers, so a provider block can cut the relay and leave the
-loading screen waiting. Set that provider back to **No rule**. Firewall blocks
-cover every UDP packet to a blocked range, so a relay on the same address is
-affected too.
+providers as match servers. A relay on an unusual port, or in a region or range
+you denied, is blocked along with them. Set the provider back to **No rule** or
+remove the deny rule.
 
 **"Unable to connect to online services."** Something is blocking a service
 endpoint. Game services are pinned at startup; if the host list could not be
@@ -339,44 +333,37 @@ help. Reinstalling fixes a missing capture library.
 
 ## Limitations
 
-- **Coverage varies by title.** A range the catalog has not located cannot be
-  blocked, so unknown endpoints pass. Update the public lists or play a few
-  matches to fill the gaps.
-- **First contact can slip.** A server outside your regions can answer the first
-  packets before its range is known, so a join may start and then fail.
-  Matchmaking is slower than it was with packet interception.
+- **First contact can slip.** The game can exchange a few packets with a server
+  nobody has located before it is blocked, so a join may start and then fail.
+- **Amazon and Microsoft are covered less completely.** Neither range list says
+  which city a game server is in, so their servers are only blocked in advance
+  once they are in the catalog.
 - **Provider rules need a provider.** Ranges with no ASN or organisation in the
-  bundled lists pass provider rules because there is nothing to compare. Provider
-  names are only as accurate as the list snapshot.
-- **Geolocation is approximate.** Game servers run on cloud providers whose IPs
-  often report a provider headquarters. Clustering nearby addresses helps, but a
-  city label can still be wrong.
-- **Ping is estimated** from packet gaps, not read from the game. It can differ
-  from the in-game number. It is only a hard rule if you enable the ping limit.
-- **IPv6 is not observed.** The capture reads IPv4 events only, so IPv6 game
-  traffic is never filtered. A provider that rotates across many /24s looks
-  unclassified until the app sees it.
+  lists pass provider rules because there is nothing to compare. Provider names
+  are only as accurate as the list snapshot.
+- **Geolocation is approximate.** Outside Vultr and Google Cloud, a cloud address
+  often reports the provider's headquarters. Clustering nearby addresses helps,
+  but a city label can still be wrong.
+- **Ping is estimated** from the game's own probes. It can differ from the
+  in-game number. It is only a hard rule if you enable the ping limit.
+- **IPv6 is not filtered.** The app watches and blocks IPv4 only.
 - **Public lists go stale.** They are community snapshots, not an official server
   directory.
 - **Anti-cheat and terms of service.** The app does not read game memory, inject
-  code, load a driver or change game files. It observes network events and writes
-  firewall rules. Activision's terms still leave them free to restrict access, so
-  keep that in mind.
-- **Windows only.** ETW, Windows Firewall and the tray integration are
-  Windows-specific.
+  code, load a driver or change game files. Activision's terms still leave them
+  free to restrict access, so keep that in mind.
+- **Windows only.** ETW, the Windows Filtering Platform and the tray integration
+  are Windows-specific.
 
 ## Why not a packet driver
 
-Earlier versions used WinDivert to hold every packet and enforce an exact
-allowlist. The November 2026 Call of Duty patch makes Ricochet close the game as
-soon as that driver is loaded, even when the app is idle, so a driver-based
-filter no longer works with current titles.
+Versions before 2.0 used WinDivert to hold every packet until the app had judged
+it. Since the November 2026 Call of Duty patch, Ricochet closes the game as soon
+as that driver is loaded, even when the app is idle.
 
-Windows Firewall cannot express a true allowlist either, because block rules win
-over allow rules. What it can do is block the catalogued ranges outside your
-policy and let everything unknown through. That is the trade this version makes:
-no kernel driver, no interception, and a blocklist that improves as the catalog
-grows.
+The Windows Filtering Platform is part of Windows and needs no extra driver. It
+decides by address, port and program, so it can block a server ahead of time but
+cannot hold a packet while the app looks up where it came from.
 
 ## Build from source
 
@@ -457,8 +444,8 @@ regions or match history.
 
 Use the entry in Windows Settings or the Start menu. The uninstaller asks whether
 to delete your data; answer No to keep your regions, catalog and history for a
-later install. It also removes any `COD Ping King Block` firewall rules left
-behind, so an uninstalled copy cannot keep filtering traffic.
+later install. It also deletes any `COD Ping King Block` rules an older version
+left in Windows Firewall.
 
 ## Project layout
 
@@ -470,19 +457,22 @@ cod_region_filter/
   catalog.py   SQLite range catalog and clustering
   catalog_update.py  public list download and parsing
   engine.py    flow tracking and match detection
-  firewall.py  Windows Firewall block rule management
+  firewall.py  keeps the block filters in step with the policy
   games.py     process and UDP port discovery
   geo.py       HTTPS geolocation
+  hosts.py     range lists published by Vultr and Google Cloud
   hotkey.py    global pause shortcut
   netwatch.py  ETW traffic observation
   paths.py     per-user data locations and migration
   policy.py    YAML policy and evaluation
+  regions.py   one region code per place across all sources
   services.py  service endpoint resolution
   startup.py   logon task registration
   state.py     application state
   titlebar.py  native title bar colours
   tray.py      system tray icon and menu
   updates.py   GitHub release check, download and installer launch
+  wfp.py       Windows Filtering Platform bindings
   ui/          HTML/CSS/JS interface
 data/          seed ranges and community list
 docs/          brand assets and screenshots

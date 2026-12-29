@@ -78,8 +78,8 @@ begin
   Sleep(300);
 end;
 
-{ A crash can leave block rules behind. Setup and removal both clear them so an
-  uninstalled copy cannot keep filtering traffic. }
+{ Versions up to 2.1.4 stored block rules in Windows Firewall. Setup and removal
+  both clear them so an old set cannot keep filtering traffic. }
 procedure RemoveFirewallRules();
 var
   ResultCode: Integer;

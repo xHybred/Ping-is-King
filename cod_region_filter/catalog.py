@@ -7,12 +7,16 @@ import ipaddress
 import json
 import sqlite3
 import threading
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
-from . import paths
+from . import paths, regions
+
+# Raised when stored values need a one-time correction, see Catalog._migrate.
+DATA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ranges (
@@ -140,22 +144,45 @@ class RangeRecord:
         """
         return self.source in ("seed", "community_geo") or bool(self.match_server)
 
+    @property
+    def located(self) -> bool:
+        return bool(self.city) and self.lat is not None and self.lon is not None
+
+
+def fast_reply(samples: Iterable[float]) -> float:
+    """The reply time that shows the distance to a server.
+
+    A busy server or line only ever makes a reply later, never earlier. The very
+    fastest one is skipped once there are enough, because an unrelated packet
+    can arrive right after a probe.
+    """
+    ordered = sorted(samples)
+    return ordered[len(ordered) // 8]
+
 
 class RangeIndex:
     """Longest-prefix lookup over catalogued ranges.
 
-    Ranges are all /24 (or /48) today, but the index keeps start/end so a
-    later import of a wider published range does not break lookups.
+    ``fallback`` answers for addresses this index does not know, or knows
+    without a location.
     """
 
-    def __init__(self, records: Iterable[RangeRecord] = ()) -> None:
+    def __init__(
+        self,
+        records: Iterable[RangeRecord] = (),
+        fallback: "RangeIndex | None" = None,
+    ) -> None:
         self._nets: dict[tuple[int, int, int], RangeRecord] = {}
+        self._prefixes: set[int] = set()
+        self._fallback = fallback
         for rec in records:
-            try:
-                net = ipaddress.ip_network(rec.cidr, strict=False)
-            except ValueError:
-                continue
-            self._nets[(net.version, int(net.network_address), net.prefixlen)] = rec
+            self.put(rec)
+
+    def __len__(self) -> int:
+        return len(self._nets)
+
+    def records(self) -> list[RangeRecord]:
+        return list(self._nets.values())
 
     def put(self, rec: RangeRecord) -> None:
         try:
@@ -163,6 +190,9 @@ class RangeIndex:
         except ValueError:
             return
         self._nets[(net.version, int(net.network_address), net.prefixlen)] = rec
+        # Rebound, not edited: another thread may be walking the old set.
+        if net.prefixlen not in self._prefixes:
+            self._prefixes = self._prefixes | {net.prefixlen}
 
     def drop(self, cidr: str) -> None:
         try:
@@ -178,12 +208,20 @@ class RangeIndex:
             return None
         bits = 32 if addr.version == 4 else 128
         value = int(addr)
-        for prefix in range(bits, -1, -1):
+        found = None
+        for prefix in sorted(self._prefixes, reverse=True):
+            if prefix > bits:
+                continue
             mask = ((1 << prefix) - 1) << (bits - prefix) if prefix else 0
-            rec = self._nets.get((addr.version, value & mask, prefix))
-            if rec is not None:
-                return rec
-        return None
+            found = self._nets.get((addr.version, value & mask, prefix))
+            if found is not None:
+                break
+        if self._fallback is None or (
+            found is not None and (found.city or found.is_service)
+        ):
+            return found
+        other = self._fallback.find(ip)
+        return other if other is not None and (found is None or other.city) else found
 
 
 class Catalog:
@@ -204,6 +242,7 @@ class Catalog:
         self._conn.commit()
         self._pending: dict[str, dict] = {}
         self._index = RangeIndex()
+        self._hosts = RangeIndex()
         self._dirty_cidrs: set[str] = set()
         self._version = 0
         self._touch()
@@ -228,6 +267,33 @@ class Catalog:
             self._conn.execute(
                 "ALTER TABLE ranges ADD COLUMN match_server INTEGER NOT NULL DEFAULT 0"
             )
+        if self._conn.execute("PRAGMA user_version").fetchone()[0] < DATA_VERSION:
+            rows = self._conn.execute(
+                "SELECT cidr, city, region, region_code, country_code FROM ranges"
+            ).fetchall()
+            self._conn.executemany(
+                "UPDATE ranges SET region_code = ?, region = ? WHERE cidr = ?",
+                [
+                    (
+                        *regions.canonical(
+                            r["country_code"], r["region_code"], r["region"], r["city"]
+                        ),
+                        r["cidr"],
+                    )
+                    for r in rows
+                ],
+            )
+            self._correct_dc()
+            # Up to 2.1.4 this held the gap between packets, not the ping.
+            self._conn.execute("UPDATE ranges SET rtt_ms = NULL")
+            self._conn.execute(f"PRAGMA user_version = {DATA_VERSION}")
+
+    def _correct_dc(self) -> None:
+        self._conn.execute(
+            "UPDATE ranges SET city = ?, region = ?, region_code = ?, lat = ?, lon = ? "
+            "WHERE country_code = 'US' AND region_code = 'DC'",
+            regions.DC_PLACE,
+        )
 
     def _touch(self) -> None:
         """Mark the whole index stale and bump the version readers cache against."""
@@ -274,12 +340,18 @@ class Catalog:
         for item in seed.get("ranges", []):
             cidr = item["cidr"]
             loc = geo.get(cidr, {})
+            code, region = regions.canonical(
+                loc.get("country_code", ""),
+                loc.get("region_code", ""),
+                loc.get("region", ""),
+                loc.get("city", ""),
+            )
             rows.append(
                 (
                     cidr,
                     loc.get("city", ""),
-                    loc.get("region", ""),
-                    loc.get("region_code", ""),
+                    region,
+                    code,
                     loc.get("country", ""),
                     loc.get("country_code", ""),
                     loc.get("lat"),
@@ -347,6 +419,12 @@ class Catalog:
                     slot["rtt"].pop(0)
         return cidr
 
+    def note_ping(self, cidr: str, rtt_ms: float) -> None:
+        """Buffer a measured ping for a range that has been observed."""
+        with self._pending_lock:
+            slot = self._pending.setdefault(cidr, {"packets": 0, "bytes": 0, "rtt": []})
+            slot["rtt"] = [*slot["rtt"][-19:], rtt_ms]
+
     def flush(self) -> None:
         # Swap first, then write. observe() can keep counting into the fresh
         # buffer while SQLite commits; it never waits for the disk.
@@ -383,7 +461,7 @@ class Catalog:
                         sample = sum(slot["rtt"]) / len(slot["rtt"])
                         new_rtt = (
                             sample
-                            if new_rtt is None
+                            if new_rtt is None or sample < new_rtt
                             else (new_rtt * 0.7 + sample * 0.3)
                         )
                     self._conn.execute(
@@ -391,15 +469,98 @@ class Catalog:
                         "rtt_ms = ?, last_seen = ? WHERE cidr = ?",
                         (slot["packets"], slot["bytes"], new_rtt, now, cidr),
                     )
+            self._fill_from_hosts(inserted)
             self._conn.commit()
             # Traffic counters are not part of a decision, so an update must
             # not invalidate the index. A new range still has to be visible.
             for cidr in inserted:
                 self._touch_range(cidr)
 
+    # -- published host ranges ---------------------------------------------
+
+    def set_hosts(self, records: Iterable[RangeRecord]) -> Counter:
+        """Use the hosts' own range lists and correct stored rows with them.
+
+        Returns how many ranges moved, keyed by (old region, new region).
+        """
+        with self._lock:
+            self._hosts = RangeIndex(records)
+            moved = self._fill_from_hosts()
+            self._conn.commit()
+            self._touch()
+            return moved
+
+    def host_records(self) -> list[RangeRecord]:
+        return self._hosts.records()
+
+    def _fill_from_hosts(self, cidrs: Iterable[str] | None = None) -> Counter:
+        moved: Counter = Counter()
+        if not len(self._hosts):
+            return moved
+        columns = (
+            "SELECT cidr, city, region_code, country_code, lat, provider FROM ranges"
+        )
+        if cidrs is None:
+            rows = self._conn.execute(columns).fetchall()
+        else:
+            rows = [
+                row
+                for cidr in cidrs
+                for row in self._conn.execute(f"{columns} WHERE cidr = ?", (cidr,))
+            ]
+        for row in rows:
+            host = self._hosts.find(row["cidr"].split("/")[0])
+            if host is None:
+                continue
+            if not row["provider"]:
+                self._conn.execute(
+                    "UPDATE ranges SET provider = ?, asn = ? WHERE cidr = ?",
+                    (host.provider, host.asn, row["cidr"]),
+                )
+            if not host.located:
+                continue
+            blank = not row["city"] or row["lat"] is None
+            # City names differ between sources, so only a wrong country or
+            # state counts as an error.
+            wrong = row["country_code"] != host.country_code or (
+                host.country_code == "US" and row["region_code"] != host.region_code
+            )
+            if not (blank or wrong):
+                continue
+            if not blank:
+                moved[region_key(dict(row)), host.region_key] += 1
+            self._conn.execute(
+                "UPDATE ranges SET city = ?, region = ?, region_code = ?, country = ?, "
+                "country_code = ?, lat = ?, lon = ?, confidence = MAX(confidence, 0.8) "
+                "WHERE cidr = ?",
+                (
+                    host.city,
+                    host.region,
+                    host.region_code,
+                    host.country,
+                    host.country_code,
+                    host.lat,
+                    host.lon,
+                    row["cidr"],
+                ),
+            )
+        return moved
+
+    def region_keys(self) -> set[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT country_code, region_code FROM ranges WHERE is_service = 0"
+        ).fetchall()
+        return {region_key(dict(r)) for r in rows}
+
     def resolve_location(self, cidr: str, geo: dict) -> None:
         if not geo or geo.get("status") != "success":
             return
+        code, region = regions.canonical(
+            geo.get("countryCode") or "",
+            geo.get("region") or "",
+            geo.get("regionName") or "",
+            geo.get("city") or "",
+        )
         with self._lock:
             asn = asn_value(geo.get("asn"))
             provider = (geo.get("provider") or "").strip()
@@ -411,8 +572,8 @@ class Catalog:
                 "confidence = MAX(confidence, 0.7) WHERE cidr = ?",
                 (
                     geo.get("city") or "",
-                    geo.get("regionName") or geo.get("region") or "",
-                    geo.get("region") or "",
+                    region,
+                    code,
                     geo.get("country") or "",
                     geo.get("countryCode") or "",
                     geo.get("lat"),
@@ -424,6 +585,8 @@ class Catalog:
                     cidr,
                 ),
             )
+            self._correct_dc()
+            self._fill_from_hosts([cidr])
             self._conn.commit()
             self._touch_range(cidr)
 
@@ -432,12 +595,21 @@ class Catalog:
     ) -> int:
         """Merge third-party locations without overwriting better existing data."""
         now = utcnow()
+
+        def region(rec: dict) -> tuple[str, str]:
+            code, name = regions.canonical(
+                rec.get("country_code") or "",
+                rec.get("region_code") or "",
+                rec.get("region") or "",
+                rec.get("city") or "",
+            )
+            return name, code
+
         rows = [
             (
                 rec["cidr"],
                 rec.get("city") or "",
-                rec.get("region") or "",
-                rec.get("region_code") or "",
+                *region(rec),
                 rec.get("country") or "",
                 rec.get("country_code") or "",
                 rec.get("lat"),
@@ -480,6 +652,8 @@ class Catalog:
                 "last_seen = excluded.last_seen",
                 rows,
             )
+            self._correct_dc()
+            self._fill_from_hosts()
             self._conn.commit()
             self._touch()
         return len(rows)
@@ -534,7 +708,9 @@ class Catalog:
                     "is_service, source, asn, provider, match_server "
                     "FROM ranges"
                 ).fetchall()
-                self._index = RangeIndex(self._range_record(r) for r in rows)
+                self._index = RangeIndex(
+                    (self._range_record(r) for r in rows), fallback=self._hosts
+                )
                 self._index_dirty = False
                 self._dirty_cidrs.clear()
             elif self._dirty_cidrs:
@@ -577,8 +753,7 @@ class Catalog:
                     "server_count": 0,
                     "packets": 0,
                     "bytes": 0,
-                    "rtt_weighted": 0.0,
-                    "rtt_weight": 0,
+                    "pings": [],
                     "max_confidence": 0.0,
                     "last_seen": "",
                 }
@@ -589,9 +764,7 @@ class Catalog:
             g["packets"] += row["packets"]
             g["bytes"] += row["bytes"]
             if row["rtt_ms"]:
-                weight = max(1, row["packets"])
-                g["rtt_weighted"] += row["rtt_ms"] * weight
-                g["rtt_weight"] += weight
+                g["pings"].append(row["rtt_ms"])
             g["max_confidence"] = max(g["max_confidence"], row["confidence"])
             g["last_seen"] = max(g["last_seen"], row["last_seen"])
 
@@ -616,9 +789,7 @@ class Catalog:
                     "server_count": g["server_count"],
                     "packets": g["packets"],
                     "bytes": g["bytes"],
-                    "avg_rtt_ms": round(g["rtt_weighted"] / g["rtt_weight"])
-                    if g["rtt_weight"]
-                    else None,
+                    "avg_rtt_ms": round(fast_reply(g["pings"])) if g["pings"] else None,
                     "observed": g["packets"] > 0,
                     "confidence": round(g["max_confidence"], 2),
                     "last_seen": g["last_seen"],
@@ -636,29 +807,6 @@ class Catalog:
             (limit,),
         ).fetchall()
         return [r["cidr"] for r in rows]
-
-    def provider_ranges(self) -> list[dict]:
-        """Every non-service range with the provider and cluster it belongs to.
-
-        Firewall rules are per region, so provider filtering needs the ranges
-        rather than the clusters: one cluster can hold several providers.
-        """
-        rows = self._conn.execute(
-            "SELECT cidr, city, region, region_code, country_code, provider, asn "
-            "FROM ranges WHERE is_service = 0"
-        ).fetchall()
-        out = []
-        for row in rows:
-            data = dict(row)
-            out.append(
-                {
-                    "cidr": data["cidr"],
-                    "cluster": cluster_key(data),
-                    "region_key": region_key(data),
-                    "provider": provider_label(data["provider"], data["asn"]),
-                }
-            )
-        return out
 
     def servers(self, query: str = "", limit: int = 400) -> list[dict]:
         sql = (

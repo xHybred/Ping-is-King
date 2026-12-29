@@ -399,8 +399,8 @@
           <div class="card-head"><div><h2>Application</h2><p>Version and environment.</p></div></div>
           <dl class="kv compact" id="app-facts"></dl>
           <p class="fineprint">
-            Filtering works by adding Windows Firewall block rules for game traffic. It does not
-            modify the game or its memory. Call of Duty's terms give Activision the right to restrict
+            Filtering uses the Windows Filtering Platform, the part of Windows that the built-in
+            firewall runs on, and only affects the game. It does not modify the game or its memory. Call of Duty's terms give Activision the right to restrict
             network manipulation, so use this at your own risk.
           </p>
           <div class="button-row">
@@ -430,9 +430,9 @@
 
       <article class="card">
         <div class="card-head">
-          <div><h2>Recently outside policy</h2><p>Endpoints your rules rejected this session. Windows Firewall blocks new connections to them. <span id="blocked-count"></span></p></div>
+          <div><h2>Recently blocked</h2><p>Servers the game tried to reach this session and was kept from. <span id="blocked-count"></span></p></div>
         </div>
-        <p class="hint" id="blocked-empty">Nothing outside policy in this session.</p>
+        <p class="hint" id="blocked-empty">Nothing blocked in this session.</p>
         <div class="table-wrap scroll-box" id="blocked-wrap" hidden>
           <table class="table" id="blocked-table">
             <thead><tr><th>Endpoint</th><th>Reason</th><th>When</th></tr></thead>
@@ -518,11 +518,6 @@
                 <button class="btn btn-small" id="export-policy">Export policy</button>
                 <button class="btn btn-small" id="import-policy">Import policy</button>
                 <input type="file" id="import-policy-file" accept=".yaml,.yml" hidden>
-              </div>
-              <h3>Windows Firewall</h3>
-              <p class="hint">Rules are disabled when filtering stops and when the app exits. Pause filtering to remove any that a crash left behind.</p>
-              <div class="button-row">
-                <button class="btn btn-small btn-danger-ghost" id="remove-firewall">Remove firewall rules</button>
               </div>
             </div>
             <div>

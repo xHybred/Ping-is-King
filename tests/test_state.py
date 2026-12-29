@@ -49,54 +49,139 @@ def test_match_server_can_be_blocked_and_unblocked(state):
     assert state.policy_engine.policy.deny.cidrs == []
 
 
-def test_remove_firewall_rules_requires_paused_filtering(state, monkeypatch):
-    cleared = []
-    monkeypatch.setattr(state.firewall, "clear", lambda: cleared.append(True))
-
-    state.engine.set_filtering(True)
-    blocked = state.remove_firewall_rules()
-    assert blocked["ok"] is False
-    assert cleared == []
-
-    state.engine.set_filtering(False)
-    assert state.remove_firewall_rules()["ok"] is True
-    assert cleared == [True]
-
-
-def test_firewall_waits_for_a_known_game_path(state, monkeypatch):
-    calls = []
+@pytest.fixture
+def requests(state, monkeypatch):
     from cod_region_filter import state as state_mod
 
+    calls = []
     state.elevated = True
     monkeypatch.setattr(state_mod.firewall_mod, "available", lambda: True)
     monkeypatch.setattr(
-        state.firewall, "sync", lambda exes, groups: calls.append((exes, groups))
+        state.firewall, "request", lambda exes, plan: calls.append((list(exes), plan))
     )
-    monkeypatch.setattr(state.capture, "exe_paths", lambda: ())
-    state.config["game_exes"] = []
+    return calls
 
+
+def _hits(nets, ip):
+    import ipaddress
+
+    address = int(ipaddress.ip_address(ip))
+    return any(address & mask == net for net, mask in nets)
+
+
+def test_blocking_waits_for_a_known_game_path(state, requests, monkeypatch):
+    monkeypatch.setattr(state.capture, "exe_paths", lambda: ())
     state._sync_firewall()
-    assert calls == []
+    assert requests == []
 
     state.config["game_exes"] = ["C:\\game\\cod.exe"]
     state._sync_firewall()
-    assert calls[-1][0] == ("C:\\game\\cod.exe",)
+    assert requests[-1][0] == ["C:\\game\\cod.exe"]
 
     monkeypatch.setattr(state.capture, "exe_paths", lambda: ("D:\\new\\cod.exe",))
     state._sync_firewall()
-    assert calls[-1][0] == ("D:\\new\\cod.exe",)
-    assert state.config["game_exes"] == ["D:\\new\\cod.exe"]
+    assert requests[-1][0] == ["D:\\new\\cod.exe", "C:\\game\\cod.exe"]
+    assert state.config["game_exes"] == requests[-1][0]
 
 
-def test_manual_deny_ranges_are_sent_to_the_firewall(state):
-    state.catalog.observe("45.63.1.10", 400)
+def test_manual_deny_applies_to_every_port_and_never_to_services(state):
+    assert state.block_server("45.63.1.10")["ok"] is True
+    plan = state._block_plan()
+    assert _hits(plan.deny, "45.63.1.10")
+    assert not _hits(plan.block, "45.63.1.10")
+    assert _hits(plan.service, "20.1.2.3")
+
+
+def _hosted(state):
+    from cod_region_filter import hosts
+
+    state.catalog.set_hosts(
+        hosts.parse_vultr(
+            {
+                "subnets": [
+                    {"ip_prefix": "198.18.0.0/20", "alpha2code": "US", "city": "Piscataway"},
+                    {"ip_prefix": "198.18.16.0/20", "alpha2code": "DE", "city": "Frankfurt"},
+                ]
+            }
+        )
+    )
+    state.refresh_catalog()
+
+
+def test_whole_datacenters_outside_the_rules_are_blocked_ahead_of_time(state):
+    _hosted(state)
+    state.update_policy(lambda p: setattr(p, "mode", "allowlist"))
+    state.set_regions(["US-NJ"], True)
+    plan = state._block_plan()
+    assert _hits(plan.block, "198.18.17.1")
+    assert not _hits(plan.block, "198.18.1.1")
+
+    state.set_regions(["US-NJ"], False)
+    state.set_regions(["DE-Hesse"], True)
+    plan = state._block_plan()
+    assert _hits(plan.block, "198.18.1.1")
+    assert not _hits(plan.block, "198.18.17.1")
+
+
+def test_radius_reaches_datacenters_without_catalogued_servers(state):
+    _hosted(state)
+    state.update_policy(lambda p: setattr(p, "mode", "allowlist"))
+    state.set_home(40.7, -74.0)
+    state.set_radius(100)
+    plan = state._block_plan()
+    assert not _hits(plan.block, "198.18.1.1")
+    assert _hits(plan.block, "198.18.17.1")
+
+
+def test_denied_region_is_blocked_on_lobby_ports_too(state):
+    _hosted(state)
+    state.set_region_blocked("DE-HE", True)
+    plan = state._block_plan()
+    assert _hits(plan.deny, "198.18.17.1")
+    assert not _hits(plan.deny, "198.18.1.1")
+
+
+def test_unlocated_session_is_blocked_until_it_is_located(state, requests):
+    state.config["game_exes"] = ["C:\\game\\cod.exe"]
+    state.update_policy(lambda p: setattr(p, "mode", "allowlist"))
+    state.set_regions(["US-VA"], True)
+    state.set_unknown("deny")
+    state.set_soft_mode(False, 45)
+    state.engine.set_filtering(True)
+    state._guard_wake.clear()
+    for i in range(20):
+        state.engine.observe("198.18.9.9", 30000, "outbound", 200, now=1000.0 + i * 0.1)
+    assert state._guard_wake.is_set()
+    state._sync_firewall()
+    assert _hits(requests[-1][1].live, "198.18.9.9")
+
     state.catalog.flush()
-    state._clusters = []
+    state._on_geo(
+        "198.18.9.0/24",
+        {"status": "success", "city": "Ashburn", "region": "VA", "regionName": "Virginia",
+         "countryCode": "US", "country": "United States", "lat": 39.0, "lon": -77.5},
+    )
+    state._sync_firewall()
+    plan = requests[-1][1]
+    assert not _hits(plan.live, "198.18.9.9")
+    assert not _hits(plan.block, "198.18.9.9")
 
-    result = state.block_server("45.63.1.10")
 
-    assert result["ok"] is True
-    assert state._firewall_groups() == {"Manual": ["45.63.1.0/24"]}
+def test_rules_follow_a_region_that_was_mislabelled(state):
+    from cod_region_filter import hosts
+
+    state.catalog.reset()
+    state.catalog.import_geo(
+        [{"cidr": "35.186.161.0/24", "city": "Baltimore", "region_code": "MD",
+          "country_code": "US", "lat": 38.9, "lon": -77.0}],
+        "community_geo",
+        0.55,
+    )
+    state.set_regions(["US-MD", "US-OH"], True)
+    feed = {"prefixes": [{"ipv4Prefix": "35.186.160.0/19", "scope": "us-east4"}]}
+    state.hosts.records = lambda: hosts.parse_google(feed)
+    state._apply_hosts()
+    assert state.policy_engine.policy.allow.regions == ["US-OH", "US-VA"]
 
 
 def _add_provider_ranges(state):
@@ -139,20 +224,20 @@ def test_provider_block_reaches_the_firewall(state):
     _add_provider_ranges(state)
     state.set_provider_rule("Microsoft Azure", "deny")
 
-    groups = state._firewall_groups()
+    plan = state._block_plan()
 
-    assert "198.18.0.0/24" in groups["US-VA"]
-    assert "198.18.1.0/24" not in groups["US-VA"]
+    assert _hits(plan.block, "198.18.0.1")
+    assert not _hits(plan.block, "198.18.1.1")
 
 
 def test_provider_allow_only_blocks_other_providers(state):
     _add_provider_ranges(state)
     state.set_provider_rule("Vultr", "allow")
 
-    groups = state._firewall_groups()
+    plan = state._block_plan()
 
-    assert "198.18.0.0/24" in groups["US-VA"]
-    assert "198.18.1.0/24" not in groups["US-VA"]
+    assert _hits(plan.block, "198.18.0.1")
+    assert not _hits(plan.block, "198.18.1.1")
 
 
 def test_recommended_policy_denies_unclassified_endpoints(state):
@@ -238,16 +323,17 @@ def test_streamer_mode_hides_identifying_details(state):
     assert visible["matches"][0]["cidr"] == "45.63.1.0/24"
 
 
-def test_pausing_filtering_clears_firewall(state, monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        state.firewall, "sync", lambda exes, groups: calls.append((exes, groups))
-    )
+def test_pausing_filtering_lifts_every_block(state, requests):
+    state.config["game_exes"] = ["C:\\game\\cod.exe"]
     state.engine.set_filtering(True)
+    state._guard_wake.clear()
 
     state.set_setting("filtering", False)
+    assert state._guard_wake.is_set()
+    state._sync_firewall()
 
-    assert calls == [((), {})]
+    assert requests[-1][0] == []
+    assert requests[-1][1].blocked == 0
     assert state.engine.filtering is False
 
 
@@ -278,3 +364,27 @@ def test_provider_rule_moves_between_lists_and_normalises(state):
     assert state.set_provider_rule("Vultr", "none")["ok"] is True
     assert state.policy_engine.policy.deny.providers == []
     assert state.set_provider_rule("Vultr", "bogus")["ok"] is False
+
+
+def test_blocked_range_without_a_city_is_looked_up(state, monkeypatch):
+    state.catalog.import_geo(
+        [{"cidr": "198.18.40.0/24", "city": "", "region_code": "WA", "country_code": "US"}],
+        "community_geo",
+        0.55,
+    )
+    asked = []
+    monkeypatch.setattr(state.geo, "submit", asked.extend)
+    state._on_drop("198.18.40.7", 30000)
+    state._queue_geo()
+    assert "198.18.40.0/24" in asked
+
+
+def test_failed_blocking_is_not_reported_as_blocked(state, requests):
+    state.config["game_exes"] = ["C:\\game\\cod.exe"]
+    _hosted(state)
+    state.set_region_blocked("DE-HE", True)
+    state.engine.set_filtering(True)
+    state._sync_firewall()
+    for i in range(50):
+        state.engine.observe("198.18.17.1", 30000, "outbound", 200, now=1000.0 + i * 0.02)
+    assert state.engine.state()["denied_packets"] == 0

@@ -3,7 +3,7 @@
 RegisterHotKey binds to the thread's message queue, so the key has to be
 registered and pumped on one thread that stays alive. The callback runs on that
 thread, which means it must not block; toggling filtering only flips a flag,
-and the tick thread syncs the firewall rules.
+and the guard thread updates the filters.
 """
 
 from __future__ import annotations

@@ -474,7 +474,7 @@ soft_mode:
           ? { lat: null, lon: null, label: "Hidden by streamer mode", hidden: true }
           : { ...demoLocation },
         capture: { available: false, running: false, status: "preview", error: "", pid: 12844, ports: [3074, 30012, 44998], watched: [3074, 30012, 44998], packets: 0, packets_per_second: 0 },
-        firewall: { available: true, rules: 24, applying: false, error: "", last_ms: 640 },
+        firewall: { available: true, active: true, rules: 24, ranges: 4180, applying: false, error: "", last_ms: 40, reports_drops: true },
         summary: summary(),
         catalog_update: { running: false, message: "", report: [], finished_at: 0 },
         update: demoUpdate(),
@@ -657,7 +657,6 @@ soft_mode:
     export_diagnostics() { return { ok: true, path: "%USERPROFILE%\\Documents\\cod-ping-king-diagnostics.txt" }; },
     export_policy() { return { ok: true, path: "%USERPROFILE%\\Documents\\cod-ping-king-policy.yaml" }; },
     reset_catalog() { return { ok: true }; },
-    remove_firewall_rules() { return { ok: true }; },
     update_catalog() { return { ok: true }; },
     open_folder() { return { ok: true }; },
     relaunch_admin() { return { ok: false, error: "Preview mode" }; },
@@ -712,6 +711,8 @@ function renderChrome(boot) {
     setStatus("warn", "Capture error", "Filtering unavailable");
   } else if (!s.filtering) {
     setStatus("warn", "Filtering paused", "All servers reachable");
+  } else if ((boot.firewall || {}).error) {
+    setStatus("warn", "Blocking failed", "Trying again, see Diagnostics");
   } else if (game) {
     setStatus("ok", "Filtering on", capture.status === "waiting for game to settle" ? "Waiting for the game to settle" : "Game detected");
   } else {
@@ -752,6 +753,13 @@ function renderChrome(boot) {
     state.loopRegionKey = info.region_key || "";
   }
   renderUpdateBanner(boot);
+}
+
+function blockingText(firewall, st) {
+  if (firewall.error) return `Failed: ${firewall.error}`;
+  if (!st.filtering) return "Paused";
+  if (!firewall.active) return firewall.available ? "Waiting for the game" : "Unavailable";
+  return `${(firewall.ranges || 0).toLocaleString()} ranges`;
 }
 
 function renderUpdateBanner(boot) {
@@ -1316,9 +1324,8 @@ function renderSettings() {
 
   const update = boot.catalog_update || {};
   $("#catalog-update-status").textContent = update.message
-    || "Adds the Geomate and cod-server-list ranges to the local catalog.";
+    || "Adds ranges from Geomate, cod-server-list, Vultr and Google Cloud.";
   $("#update-catalog").disabled = Boolean(update.running);
-  $("#remove-firewall").disabled = Boolean(boot.state && boot.state.filtering);
 
   const capture = boot.capture || {};
   const driverError = boot.driver_error || "";
@@ -1346,12 +1353,7 @@ function renderSettings() {
     ["Matches cancelled", st.cancelled_total || 0],
     ["Observed packets", `${(capture.packets || 0).toLocaleString()} (${capture.packets_per_second || 0}/s)`],
     ["Capture status", capture.status || "unknown"],
-    [
-      "Firewall rules",
-      boot.firewall
-        ? `${boot.firewall.rules || 0}${boot.firewall.applying ? " (applying)" : ""}`
-        : "unknown",
-    ],
+    ["Blocking", blockingText(boot.firewall || {}, st)],
   ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(String(v))}</dd>`).join("");
 
   $("#driver-error-wrap").hidden = !driverError;
@@ -1450,6 +1452,7 @@ async function poll() {
     state.boot.elevated = data.elevated;
     state.boot.driver = data.driver;
     state.boot.driver_error = data.driver_error;
+    if (data.firewall) state.boot.firewall = data.firewall;
     state.boot.summary = data.summary;
     state.boot.matches = data.matches;
     state.boot.regions = data.regions;
@@ -2028,15 +2031,6 @@ function bindEvents() {
     const ok = await confirmDialog("Reset the catalog?", "All observed servers, locations and match history will be deleted. The policy file is kept.", "Reset");
     if (!ok) return;
     mutate(call("reset_catalog"), "Catalog reset");
-  });
-  $("#remove-firewall").addEventListener("click", async () => {
-    const ok = await confirmDialog(
-      "Remove all firewall rules?",
-      "Every COD Ping King block rule will be deleted. Filtering must stay paused until you resume it, which applies the rules again.",
-      "Remove rules"
-    );
-    if (!ok) return;
-    mutate(call("remove_firewall_rules"), "Firewall rules removed");
   });
 
   $("#setup-btn").addEventListener("click", () => openWizard());

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ from . import (
     firewall as firewall_mod,
     games,
     geo,
+    hosts,
     netwatch,
     paths,
     policy as policy_mod,
@@ -27,10 +29,18 @@ from . import (
 from . import __version__
 from .catalog import Catalog, cidr_for, provider_label
 from .legacy import unload_driver
-from .engine import Engine
+from .engine import PLATFORM_PORT_RANGE, PLATFORM_PORTS, Engine
 from .policy import PolicyEngine, parse as parse_policy, dump as dump_policy
 
 APP_VERSION = __version__
+
+PLATFORM_RANGES = (
+    *((port, port) for port in sorted(PLATFORM_PORTS)),
+    PLATFORM_PORT_RANGE,
+)
+
+# The launcher, the game and a second install can each have their own program.
+MAX_GAME_EXES = 8
 
 DEFAULT_CONFIG = {
     "filtering": True,
@@ -106,11 +116,21 @@ class AppState:
             filled = self.catalog.backfill_providers()
             self.log(f"provider backfill: {filled} ranges")
         self.policy_engine = PolicyEngine(self._load_policy())
-        self.engine = Engine(self.catalog, self.policy_engine, self.log)
+        self._guard_wake = threading.Event()
+        self.engine = Engine(
+            self.catalog, self.policy_engine, self.log, self._guard_wake.set
+        )
+        self.engine.drops_visible = True
         self.engine.set_filtering(bool(self.config["filtering"]))
         self.geo = geo.GeoWorker(self._on_geo, self.log)
-        self.capture = netwatch.NetWatch(self.engine, self.log)
-        self.firewall = firewall_mod.Firewall(self.log)
+        self.capture = netwatch.NetWatch(self.engine, self.log, self._guard_wake.set)
+        self.firewall = firewall_mod.Firewall(self.log, self._on_drop)
+        self._dropped_unlocated: set[str] = set()
+        self.hosts = hosts.HostRanges(paths.local_data_dir())
+        self._hosts_lock = threading.Lock()
+        self._plan = firewall_mod.Plan()
+        self._plan_key: tuple | None = None
+        self._guard_thread: threading.Thread | None = None
         self.elevated = games.uac_enabled()
         self.driver = netwatch.available()
         self.game = games.find_game()
@@ -124,8 +144,6 @@ class AppState:
         self._policy_lock = threading.RLock()
         self._clusters: list[dict] = []
         self._regions: list[dict] = []
-        self._provider_ranges: list[dict] = []
-        self._provider_ranges_version = -1
         self._seen_version = -1
         self._catalog_lock = threading.Lock()
         self._catalog_update = {
@@ -154,7 +172,7 @@ class AppState:
         }
         self._logger = logging.getLogger("cod-ping-king")
         self._read_update_result()
-        self.refresh_catalog()
+        self._apply_hosts()
         self._pin_services()
         self._log_policy("loaded")
 
@@ -215,6 +233,10 @@ class AppState:
         )
         self._tick_thread.start()
         self.firewall.start()
+        self._guard_thread = threading.Thread(
+            target=self._guard_loop, name="guard", daemon=True
+        )
+        self._guard_thread.start()
         if self.driver and self.elevated:
             # A driver left by an older version keeps Ricochet unhappy even
             # though this build never opens a handle. Remove it once at launch.
@@ -240,7 +262,7 @@ class AppState:
         old.stop()
         if old.is_alive():
             old.join(timeout=2)
-        self.capture = netwatch.NetWatch(self.engine, self.log)
+        self.capture = netwatch.NetWatch(self.engine, self.log, self._guard_wake.set)
         self.capture.start()
         return {"ok": True}
 
@@ -249,15 +271,12 @@ class AppState:
             if self._stop.is_set():
                 return
             self._stop.set()
+        self._guard_wake.set()
         self.geo.stop()
         self.capture.stop()
         if self.capture.is_alive():
             self.capture.join(timeout=2)
-        # Firewall rules outlive the process, so they must be removed here.
-        try:
-            self.firewall.close()
-        except Exception as exc:
-            self.log(f"firewall cleanup failed: {exc}")
+        self.firewall.close()
         if self._capture_started and self.elevated:
             # WinDivert is no longer used, but an upgrade may still have left
             # the service behind.
@@ -283,11 +302,11 @@ class AppState:
         last_refresh = 0.0
         last_geo = 0.0
         last_services = 0.0
-        last_firewall = 0.0
+        last_hosts = -3600.0
         while not self._stop.is_set():
             now = time.monotonic()
             self.engine.tick()
-            if now - last_flush > 2.0:
+            if now - last_flush >= 1.0:
                 last_flush = now
                 self.catalog.flush()
                 # Flush only dirties rows it inserted, so this applies a few
@@ -302,7 +321,7 @@ class AppState:
                     # every five seconds while the game was running.
                     self._seen_version = self.catalog.version
                     self.refresh_catalog()
-            if now - last_geo > 5.0:
+            if now - last_geo >= 1.0:
                 last_geo = now
                 if self.config.get("auto_geolocate", True):
                     self._queue_geo()
@@ -313,94 +332,153 @@ class AppState:
                 threading.Thread(
                     target=self._refresh_services, name="services", daemon=True
                 ).start()
-            if now - last_firewall > 2.0:
-                last_firewall = now
-                self._sync_firewall()
+            if now - last_hosts >= 3600.0:
+                last_hosts = now
+                self._start_host_refresh()
             self._stop.wait(1.0)
 
-    def _firewall_groups(self) -> dict[str, list[str]]:
-        groups: dict[str, list[str]] = {}
-        allowed: set[str] = set()
-        for cluster in self._clusters:
-            if self.policy_engine.decide("0.0.0.0", None, cluster)["allow"]:
-                allowed.add(cluster["key"])
-                continue
-            groups.setdefault(cluster["region_key"], []).extend(cluster["cidrs"])
-        manual = list(self.policy_engine.policy.deny.cidrs)
-        if manual:
-            groups["Manual"] = manual
+    def _guard_loop(self) -> None:
+        """Keep the filters in step with rules, locations and live sessions."""
+        while not self._stop.is_set():
+            self._guard_wake.wait(1.0)
+            self._guard_wake.clear()
+            if self._stop.is_set():
+                return
+            try:
+                self._sync_firewall()
+            except Exception as exc:
+                self.log(f"blocking update failed: {type(exc).__name__}: {exc}")
 
-        # Provider rules need the range, not the cluster: one city can host
-        # several providers. This pass only adds blocks to clusters the region
-        # rules already allow, so location behaviour stays identical.
-        policy = self.policy_engine.policy
-        allow_providers = (
-            {provider_label(name) for name in policy.allow.providers}
-            if policy.mode == "allowlist"
-            else set()
+    def _block_plan(self) -> firewall_mod.Plan:
+        soft = self.engine.soft_active
+        pinned = self.engine.soft_pinned_ip
+        key = (self.catalog.version, self.policy_engine.revision, soft, pinned)
+        if key != self._plan_key:
+            self._plan = self._build_plan(soft, pinned)
+            self._plan_key = key
+        return dataclasses.replace(
+            self._plan, live=firewall_mod.nets(self.engine.live_blocks())
         )
-        deny_providers = {provider_label(name) for name in policy.deny.providers}
-        if (allow_providers or deny_providers) and allowed:
-            version = self.catalog.version
-            if version != self._provider_ranges_version:
-                self._provider_ranges = self.catalog.provider_ranges()
-                self._provider_ranges_version = version
-            for row in self._provider_ranges:
-                if row["cluster"] not in allowed:
-                    continue
-                name = row["provider"]
-                if not name:
-                    continue
-                if name in deny_providers or (
-                    allow_providers and name not in allow_providers
-                ):
-                    groups.setdefault(row["region_key"], []).append(row["cidr"])
-        return groups
+
+    def _build_plan(self, soft: bool, pinned: str | None) -> firewall_mod.Plan:
+        decide = self.policy_engine.decide
+        index = self.catalog.index()
+        held = index.find(pinned) if pinned else None
+        service = list(self.policy_engine.service_ips())
+        denied = list(self.policy_engine.policy.deny.cidrs)
+        blocked: list[str] = []
+        reachable: list[str] = []
+        for rec in index.records():
+            verdict = decide(rec.cidr.split("/")[0], rec)
+            kind = verdict["kind"]
+            if rec.is_service:
+                service.append(rec.cidr)
+            elif verdict["allow"]:
+                if rec.located:
+                    reachable.append(rec.cidr)
+            elif kind == "deny":
+                denied.append(rec.cidr)
+            elif kind != "unknown":
+                blocked.append(rec.cidr)
+            elif (rec.located or rec.known_server) and not soft and rec != held:
+                # Other unknown ranges are blocked one session at a time.
+                blocked.append(rec.cidr)
+        # Whole datacenters, minus the ranges the catalog places somewhere else.
+        wide: dict[bool, list[str]] = {True: [], False: []}
+        for rec in self.catalog.host_records():
+            verdict = decide(rec.cidr.split("/")[0], rec)
+            if not verdict["allow"] and verdict["kind"] != "unknown":
+                wide[verdict["kind"] == "deny"].append(rec.cidr)
+        denied += firewall_mod.subtract(wide[True], reachable)
+        blocked += firewall_mod.subtract(wide[False], reachable)
+        return firewall_mod.Plan(
+            service=firewall_mod.nets(service),
+            deny=firewall_mod.nets(denied),
+            block=firewall_mod.nets(blocked),
+            platform_ports=PLATFORM_RANGES,
+        )
 
     def _sync_firewall(self) -> None:
-        """Hand the firewall worker the regions that should be blocked.
+        """Hand the current rules to the firewall worker.
 
-        The last game executable is remembered so the stored rule set can be
-        enabled at launch, before the game is running. An unknown executable
-        means leave the rules alone rather than suspending them, which is what
-        used to spend the whole 180 second timeout before a match.
+        Game paths are remembered so the filters are in place before the game
+        starts, not a moment after.
         """
         if not (self.elevated and firewall_mod.available()):
             return
+        status = self.firewall.status
+        self.engine.drops_visible = status["reports_drops"] or not status["active"]
         if not self.engine.filtering:
-            self.firewall.sync((), {})
+            self.firewall.request((), firewall_mod.Plan())
             return
-        exes = self.capture.exe_paths()
+        saved = [str(exe) for exe in self.config.get("game_exes") or ()]
+        exes = list(dict.fromkeys([*self.capture.exe_paths(), *saved]))[:MAX_GAME_EXES]
+        if exes != saved:
+            self.config["game_exes"] = exes
+            _write_json(paths.config_path(), self.config)
         if exes:
-            saved = tuple(self.config.get("game_exes") or ())
-            if tuple(exes) != saved:
-                self.config["game_exes"] = list(exes)
-                _write_json(paths.config_path(), self.config)
-        else:
-            exes = tuple(self.config.get("game_exes") or ())
-        if not exes:
-            return
-        self.firewall.sync(exes, self._firewall_groups())
+            self.firewall.request(exes, self._block_plan())
 
-    def remove_firewall_rules(self) -> dict:
-        if self.engine.filtering:
-            return {
-                "ok": False,
-                "error": "Pause filtering before removing firewall rules.",
-            }
-        if not firewall_mod.available():
-            return {"ok": False, "error": "Windows Firewall is not available."}
-        self.firewall.clear()
-        self.log("firewall rules removed from Settings")
-        return {"ok": True}
+    # -- published host ranges -------------------------------------------
+
+    def _refresh_hosts(self, force: bool = False) -> list[dict]:
+        """Fetch the hosts' range lists when the stored copy is old."""
+        with self._hosts_lock:
+            if not force and not self.hosts.stale():
+                return []
+            report = self.hosts.refresh()
+            for entry in report:
+                self.log(f"host ranges: {entry['name']}: {entry['detail']}")
+            if any(entry["ok"] for entry in report):
+                self._apply_hosts()
+            return report
+
+    def _start_host_refresh(self) -> None:
+        if self.config.get("auto_geolocate", True) and self.hosts.stale():
+            threading.Thread(
+                target=self._refresh_hosts, name="hosts", daemon=True
+            ).start()
+
+    def _apply_hosts(self) -> None:
+        moved = self.catalog.set_hosts(self.hosts.records())
+        if moved:
+            self.log(f"catalog: {sum(moved.values())} ranges moved to their real region")
+            self._follow_moved_regions(moved)
+        self.refresh_catalog()
+
+    def _follow_moved_regions(self, moved) -> None:
+        """Carry rules over when a correction leaves their region empty."""
+        gone = {old for old, _ in moved} - self.catalog.region_keys()
+        policy = self.policy_engine.policy
+        if not gone & {*policy.allow.regions, *policy.deny.regions}:
+            return
+
+        def follow(keys: list[str]) -> list[str]:
+            targets = {new for old, new in moved if old in gone and old in keys}
+            return sorted((set(keys) - gone) | targets)
+
+        def mutate(p: policy_mod.Policy) -> None:
+            p.allow.regions = follow(p.allow.regions)
+            p.deny.regions = follow(p.deny.regions)
+
+        self.update_policy(mutate)
 
     def _queue_geo(self) -> None:
-        rows = self.catalog.unlocated_observed(120)
+        # Blocked ranges never show up as traffic, so they are listed separately.
+        dropped, self._dropped_unlocated = self._dropped_unlocated, set()
+        rows = [*dropped, *self.catalog.unlocated_observed(120)]
         if rows:
-            self.geo.submit(rows)
+            self.geo.submit(list(dict.fromkeys(rows)))
+
+    def _on_drop(self, ip: str, port: int) -> None:
+        self.engine.note_drop(ip, port)
+        rec = self.catalog.index().find(ip)
+        if rec is not None and not rec.city and not rec.is_service:
+            self._dropped_unlocated.add(rec.cidr)
 
     def _on_geo(self, cidr: str, result: dict) -> None:
         self.catalog.resolve_location(cidr, result)
+        self._guard_wake.set()
 
     def refresh_catalog(self) -> None:
         self._clusters = self.catalog.clusters()
@@ -491,6 +569,7 @@ class AppState:
             self.policy_engine.set_policy(p)
             self.policy_error = ""
         self.refresh_catalog()
+        self._guard_wake.set()
         self._log_policy("saved")
         return {"ok": True, "errors": [], "warnings": warnings}
 
@@ -578,11 +657,9 @@ class AppState:
         if blocked and result.get("ok"):
             ports = self.engine.platform_ports(ip)
             if ports:
-                # The same address may carry lobby traffic; the scope guard
-                # only drops it while it is busy, so say that out loud.
                 result["warnings"] = list(result.get("warnings") or []) + [
-                    f"This address also uses port {ports[0]} for lobby traffic, "
-                    "so it is only blocked during a live session."
+                    f"This address also carries lobby traffic on port {ports[0]}. "
+                    "Unblock it if lobbies stop working."
                 ]
         return result
 
@@ -721,9 +798,7 @@ class AppState:
 
         if key == "filtering":
             self.engine.set_filtering(bool(value))
-            if not value:
-                # Rules are the whole enforcement now; clear them on pause.
-                self.firewall.sync((), {})
+            self._guard_wake.set()
         elif key == "auto_geolocate" and value:
             self._queue_geo()
         return {"ok": True, "config": self.config}
@@ -1118,6 +1193,7 @@ class AppState:
     def _run_catalog_update(self) -> None:
         try:
             data = catalog_update.collect()
+            data["report"] = self._refresh_hosts(force=True) + data["report"]
             # Insert every range first so the unlocated ones become visible to
             # the geo worker; located rows then overwrite the blanks.
             self.catalog.import_geo(
@@ -1128,7 +1204,10 @@ class AppState:
             self.refresh_catalog()
             reachable = [entry for entry in data["report"] if entry["ok"]]
             if reachable:
-                message = f"Catalog updated: {len(data['ranges']):,} ranges from {len(reachable)} source(s)."
+                message = (
+                    f"Catalog updated from {len(reachable)} of "
+                    f"{len(data['report'])} sources."
+                )
             else:
                 message = "No public source could be reached."
             report = data["report"]

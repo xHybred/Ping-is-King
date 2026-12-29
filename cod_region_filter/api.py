@@ -60,6 +60,7 @@ class Api:
             "state": status["state"],
             "game": status["game"],
             "capture": status["capture"],
+            "firewall": status["firewall"],
             "elevated": status["elevated"],
             "driver": status["driver"],
             "driver_error": status["driver_error"],
@@ -155,9 +156,6 @@ class Api:
 
     def reset_catalog(self) -> dict:
         return self.state.reset_catalog()
-
-    def remove_firewall_rules(self) -> dict:
-        return self.state.remove_firewall_rules()
 
     def update_catalog(self) -> dict:
         return self.state.update_catalog()

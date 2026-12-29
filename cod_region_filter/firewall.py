@@ -1,475 +1,391 @@
-"""Windows Firewall enforcement, used instead of a packet driver.
+"""Blocking of game servers through the Windows Filtering Platform.
 
-Rules are scoped to the game executable and to UDP. Block rules are written for
-both directions: outbound rules keep the game from reaching a blocked range,
-and inbound rules cut a session that was already connected before the rule set
-was applied. Windows Firewall gives block rules priority over allow rules, so
-service endpoints stay reachable by leaving their ranges out of the block list
-rather than by adding allow rules on top.
-
-Rules are disabled when filtering stops and re-enabled when it resumes. That
-keeps a restart fast: rebuilding six thousand addresses takes tens of seconds,
-while enabling an existing rule set takes well under one.
+A :class:`Plan` says which addresses the game may not reach. A worker thread
+turns it into filters for the game executables and swaps only the parts that
+changed, so a new block is live within milliseconds and also cuts sessions
+that are already connected. The filters disappear when the app exits.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
-import os
+import ipaddress
+import re
 import subprocess
-import tempfile
 import threading
 import time
-from pathlib import Path
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import Iterable
 
-from . import paths
+from . import paths, wfp
 
-PREFIX = "COD Ping King Block"
-MIN_GAP_S = 3.0
-STATE_NAME = "firewall-state.json"
-# Windows writes a rule slowly, and a full catalog is six thousand addresses.
-# Few large rules finish; one rule per region (about eighty) timed out at 180s.
-CHUNK = 1000
-# Bumped when rule names or their meaning change. A saved signature from an
-# older schema must not enable rules that this build would name differently.
-RULE_SCHEMA = 2
+# Addresses per filter. Windows evaluates one large filter faster than many
+# small ones, but a changed address rewrites the whole filter it sits in.
+CHUNK = 500
+RETRY_S = 5.0
 
-# Rule groups are (name, cidrs) pairs. Region sets are flattened into chunk
-# names before they reach the rule writer.
-Groups = tuple[tuple[str, tuple[str, ...]], ...]
+# Order in which Windows checks the groups; the first hit decides.
+WEIGHTS = {"service": 15, "deny": 14, "platform": 13, "block": 11, "live": 11}
 
+LEGACY_PREFIX = "COD Ping King Block"
+LEGACY_STATE = "firewall-state.json"
+_LEGACY_RULES_KEY = (
+    r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters"
+    r"\FirewallPolicy\FirewallRules"
+)
 
-def _hidden_start() -> tuple[int, subprocess.STARTUPINFO | None]:
-    """Keep the console helper invisible; a GUI app's child otherwise opens one."""
-    if os.name != "nt":
-        return 0, None
-    info = subprocess.STARTUPINFO()
-    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    info.wShowWindow = subprocess.SW_HIDE
-    return 0x08000000, info
+Nets = tuple[tuple[int, int], ...]
 
 
 def available() -> bool:
-    return os.name == "nt"
+    return wfp.available()
 
 
-def _ps_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def _rule_name(group: str, exe_index: int, direction: str) -> str:
-    suffix = "Out" if direction.startswith("Out") else "In"
-    return f"{PREFIX} {group} {exe_index} {suffix}"
-
-
-def _chunk(groups: Groups) -> Groups:
-    """Flatten the region sets into a few large rules.
-
-    The firewall API cost scales with the number of rules much more than with
-    the addresses inside one, and a region-per-rule set timed out on first run.
-    """
-    flat = sorted({cidr for _, cidrs in groups for cidr in cidrs})
+def nets(cidrs: Iterable[str]) -> Nets:
+    """Merge ranges into the fewest (network, mask) pairs. IPv4 only."""
+    parsed = []
+    for cidr in cidrs:
+        try:
+            net = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            continue
+        if net.version == 4:
+            parsed.append(net)
     return tuple(
-        (f"Set {index // CHUNK + 1}", tuple(flat[index : index + CHUNK]))
-        for index in range(0, len(flat), CHUNK)
+        (int(net.network_address), int(net.netmask))
+        for net in ipaddress.collapse_addresses(parsed)
     )
 
 
-def _signature_key(exes: tuple[str, ...], groups: Groups) -> str:
-    body = json.dumps(
-        {"schema": RULE_SCHEMA, "exes": exes, "groups": groups},
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(body.encode()).hexdigest()
+def subtract(cidrs: Iterable[str], keep: Iterable[str]) -> list[str]:
+    """Return ``cidrs`` without any address that is inside ``keep``."""
+
+    def spans(items: Iterable[str]) -> list[tuple[int, int]]:
+        found = []
+        for cidr in items:
+            net = ipaddress.ip_network(cidr, strict=False)
+            if net.version == 4:
+                found.append((int(net.network_address), int(net.broadcast_address)))
+        return sorted(found)
+
+    holes = spans(keep)
+    out: list[str] = []
+    first = 0
+    for low, high in spans(cidrs):
+        while first < len(holes) and holes[first][1] < low:
+            first += 1
+        index = first
+        while low <= high and index < len(holes) and holes[index][0] <= high:
+            hole_low, hole_high = holes[index]
+            if hole_low > low:
+                out += _summary(low, hole_low - 1)
+            low = max(low, hole_high + 1)
+            index += 1
+        if low <= high:
+            out += _summary(low, high)
+    return out
 
 
-def _state_path() -> Path:
-    return paths.local_data_dir() / STATE_NAME
+def _summary(low: int, high: int) -> list[str]:
+    return [
+        str(net)
+        for net in ipaddress.summarize_address_range(
+            ipaddress.IPv4Address(low), ipaddress.IPv4Address(high)
+        )
+    ]
 
 
-def _load_state() -> tuple[str, int, list[str]]:
-    try:
-        data = json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "", 0, []
-    key = data.get("signature")
-    rules = data.get("rules")
-    names = data.get("names")
-    if not isinstance(key, str) or not isinstance(rules, int) or rules < 0:
-        return "", 0, []
-    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-        names = []
-    return key, rules, names
+@dataclass(frozen=True)
+class Plan:
+    """What the game may and may not reach.
 
+    ``service`` always stays reachable. ``deny`` holds the ranges the player
+    blocked by name, on every port. ``block`` and ``live`` leave the lobby
+    ports open; ``live`` changes often and is kept apart so an update does not
+    rewrite the large list.
+    """
 
-def _save_state(key: str, rules: int, names: list[str] | tuple[str, ...]) -> None:
-    path = _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"signature": key, "rules": rules, "names": list(names)}),
-        encoding="utf-8",
-    )
+    service: Nets = ()
+    deny: Nets = ()
+    block: Nets = ()
+    live: Nets = ()
+    platform_ports: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def blocked(self) -> int:
+        return len(self.deny) + len(self.block) + len(self.live)
+
+    def groups(self) -> dict[str, tuple[wfp.Rule, ...]]:
+        if not self.blocked:
+            return {}
+        out: dict[str, tuple[wfp.Rule, ...]] = {}
+        for name in ("service", "deny", "block", "live"):
+            values = getattr(self, name)
+            action = wfp.PERMIT if name == "service" else wfp.BLOCK
+            out[name] = tuple(
+                wfp.Rule(action, WEIGHTS[name], nets=values[start : start + CHUNK])
+                for start in range(0, len(values), CHUNK)
+            )
+        if self.platform_ports:
+            out["platform"] = (
+                wfp.Rule(wfp.PERMIT, WEIGHTS["platform"], ports=self.platform_ports),
+            )
+        return {name: rules for name, rules in out.items() if rules}
 
 
 class Firewall(threading.Thread):
-    """Applies the latest block set on a worker thread, coalescing requests."""
+    """Keeps the active filters equal to the latest requested plan."""
 
-    def __init__(self, log=None) -> None:
+    def __init__(self, log=None, on_drop=None, session_factory=wfp.Session) -> None:
         super().__init__(name="firewall", daemon=True)
         self.log = log or (lambda *_: None)
+        self._on_drop = on_drop
+        self._session_factory = session_factory
+        self._session = None
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop_event = threading.Event()
-        self._pending: tuple[tuple[str, ...], Groups, str] | None = None
-        self._signature = ""
-        self._applied: dict[str, tuple[str, tuple[str, ...], str]] | None = None
-        self._saved_key, self._saved_rules, self._saved_names = _load_state()
-        self._enabled = False
-        self._rules = 0
-        self._applying = False
+        self._wanted: tuple[tuple[str, ...], Plan] = ((), Plan())
+        self._dirty = False
+        self._skipped: frozenset[str] = frozenset()
+        self._apps: tuple[bytes, ...] = ()
+        self._active: dict[str, tuple[tuple[wfp.Rule, ...], list[int]]] = {}
+        # Replaced as a whole, never edited: the drop callback reads it from
+        # another thread for every packet Windows drops.
+        self._own_ids: frozenset[int] = frozenset()
+        self._recent_ids: OrderedDict[int, None] = OrderedDict()
+        self._blocked = 0
         self._error = ""
         self._last_ms = 0
-        self._last_apply = 0.0
-        self._retry_at = 0.0
-        self._remove_requested = False
+        self._reports_drops = False
 
     @property
     def status(self) -> dict:
         with self._lock:
             return {
                 "available": available(),
-                "rules": self._rules,
-                "applying": self._applying,
+                "active": self._blocked > 0,
+                "rules": len(self._own_ids),
+                "ranges": self._blocked,
+                "applying": self._dirty,
                 "error": self._error,
                 "last_ms": self._last_ms,
-                "enabled": self._enabled,
+                "reports_drops": self._reports_drops,
             }
 
-    def sync(
-        self, exes: tuple[str, ...] | list[str], groups: dict[str, list[str]]
-    ) -> None:
-        exes = tuple(sorted({exe for exe in exes if exe}))
-        cleaned: list[tuple[str, tuple[str, ...]]] = []
-        for name, cidrs in sorted(groups.items()):
-            values = tuple(sorted(set(cidrs)))
-            if values:
-                cleaned.append((name, values))
-        groups = tuple(cleaned)
-        groups = _chunk(groups)
-        key = _signature_key(exes, groups)
+    def request(self, exes: Iterable[str], plan: Plan) -> None:
+        wanted = (tuple(sorted({exe for exe in exes if exe})), plan)
         with self._lock:
-            if (
-                key == self._signature
-                and self._pending is None
-                and not self._remove_requested
-            ):
-                if not exes and not groups:
-                    return
-                if self._enabled:
-                    return
-                if time.monotonic() < self._retry_at:
-                    return
-            self._signature = key
-            self._pending = (exes, groups, key)
-        self._wake.set()
-
-    def clear(self) -> None:
-        """Delete every rule this app owns, for uninstall or a manual cleanup."""
-        with self._lock:
-            self._pending = None
-            self._remove_requested = True
+            if wanted == self._wanted:
+                return
+            self._wanted = wanted
+            self._dirty = True
         self._wake.set()
 
     def close(self) -> None:
-        # Leave the rules on disk but disabled. Rebuilding them next launch is
-        # what took tens of seconds; enabling them is instant.
-        if not self.is_alive():
-            with self._lock:
-                self._pending = None
-            self._stop_event.set()
-            return
-        deadline = time.monotonic() + 8.0
-        while time.monotonic() < deadline:
-            with self._lock:
-                idle = self._pending is None and not self._applying
-            if idle:
-                break
-            time.sleep(0.05)
-        with self._lock:
-            idle = self._pending is None and not self._applying
-        if idle:
-            self._suspend()
         self._stop_event.set()
         self._wake.set()
-        if self.is_alive():
-            self.join(timeout=8)
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join(timeout=5)
 
     def run(self) -> None:
+        # Old rule sets take minutes to delete, and new filters must not wait.
+        threading.Thread(
+            target=self._remove_legacy, name="legacy-rules", daemon=True
+        ).start()
         while not self._stop_event.is_set():
-            if not self._wake.wait(0.5):
-                continue
+            self._wake.wait(RETRY_S if self._dirty or self._skipped else None)
             self._wake.clear()
-            # Let a burst of changes settle into one rule set.
-            if self._stop_event.wait(0.35):
+            if self._stop_event.is_set():
                 break
-            delay = self._last_apply + MIN_GAP_S - time.monotonic()
-            if delay > 0 and self._stop_event.wait(delay):
-                break
+            if self._skipped:
+                with self._lock:
+                    self._dirty = True
+            self.apply_pending()
+        self._drop_session()
+
+    def _remove_legacy(self) -> None:
+        try:
+            remove_legacy_rules(self.log)
+        except Exception as exc:
+            self.log(f"old firewall rules not removed: {type(exc).__name__}: {exc}")
+
+    def _app_ids(self, exes: tuple[str, ...]) -> tuple[bytes, ...]:
+        """Program ids of every readable path.
+
+        A path can be missing while a game updates or a drive is unplugged. The
+        others stay blocked, and the missing one is tried again later.
+        """
+        found: list[bytes] = []
+        skipped: set[str] = set()
+        failure: OSError | None = None
+        for exe in exes:
+            try:
+                app = self._session.app_id(exe)
+            except OSError as exc:
+                failure = exc
+                app = None
+                if exe not in self._skipped:
+                    self.log(f"game file skipped: {exc}")
+            if app:
+                found.append(app)
+            else:
+                skipped.add(exe)
+        self._skipped = frozenset(skipped)
+        if failure is not None and not found:
+            raise failure
+        return tuple(found)
+
+    def apply_pending(self) -> bool:
+        with self._lock:
+            if not self._dirty:
+                return True
+            exes, plan = self._wanted
+        started = time.perf_counter()
+        before = self._blocked
+        try:
+            changed = self._apply(exes, plan)
+        except Exception as exc:
+            # A restarted Windows service invalidates every filter at once, so
+            # start over with a new session instead of patching the old one.
+            self._drop_session()
+            message = f"{type(exc).__name__}: {exc}"
             with self._lock:
-                remove = self._remove_requested
-                self._remove_requested = False
-                pending = self._pending
-                self._pending = None
-            if remove:
-                self._last_apply = time.monotonic()
-                self._remove_rules()
-                continue
-            if pending is None or self._stop_event.is_set():
-                continue
-            self._last_apply = time.monotonic()
-            self._apply(*pending)
-
-    def _run_script(self, script: str, timeout: int = 180) -> None:
-        path = os.path.join(tempfile.gettempdir(), "cod-ping-king-firewall.ps1")
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(script)
-        flags, startupinfo = _hidden_start()
-        result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                path,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            creationflags=flags,
-            startupinfo=startupinfo,
-        )
-        if result.returncode != 0:
-            detail = (
-                (result.stderr or result.stdout or "unknown error").strip().splitlines()
-            )
-            raise RuntimeError(detail[-1] if detail else "firewall command failed")
-
-    def _prune(self, keep: set[str]) -> None:
-        lines = [
-            "$ErrorActionPreference = 'SilentlyContinue'",
-            "Get-NetFirewallRule -DisplayName 'COD Ping King Block *' | "
-            "Where-Object { @(%s) -notcontains $_.DisplayName } | "
-            "Remove-NetFirewallRule" % ",".join(_ps_quote(name) for name in keep),
-        ]
-        try:
-            self._run_script("\n".join(lines), timeout=60)
-        except Exception as exc:
-            self.log(f"firewall cleanup failed: {type(exc).__name__}: {exc}")
-
-    def _desired(
-        self, exes: tuple[str, ...], groups: Groups
-    ) -> dict[str, tuple[str, tuple[str, ...], str]]:
-        desired: dict[str, tuple[str, tuple[str, ...], str]] = {}
-        for exe_index, exe in enumerate(exes):
-            for name, cidrs in groups:
-                for direction in ("Outbound", "Inbound"):
-                    desired[_rule_name(name, exe_index, direction)] = (
-                        exe,
-                        cidrs,
-                        direction,
-                    )
-        return desired
-
-    def _enable_only(
-        self, desired: dict[str, tuple[str, tuple[str, ...], str]], key: str
-    ) -> bool:
-        """Enable an existing rule set without rewriting its addresses."""
-        lines = ["$ErrorActionPreference = 'Stop'"]
-        for name in desired:
-            lines.append(f"Enable-NetFirewallRule -DisplayName {_ps_quote(name)}")
-        try:
-            self._run_script("\n".join(lines))
-        except Exception as exc:
-            self.log(f"firewall enable failed: {type(exc).__name__}: {exc}")
+                repeated = message == self._error
+                self._error = message
+            if not repeated:
+                self.log(f"blocking failed: {message}")
             return False
-        self._applied = dict(desired)
-        self._enabled = True
-        self._retry_at = 0.0
-        self._rules = len(desired)
-        self._saved_key = key
-        self._saved_rules = len(desired)
-        _save_state(key, len(desired), tuple(desired))
+        elapsed = int((time.perf_counter() - started) * 1000)
+        with self._lock:
+            self._error = ""
+            self._last_ms = elapsed
+            self._dirty = self._wanted != (exes, plan)
+            if self._dirty:
+                self._wake.set()
+        # Newly seen servers change the list all the time during a search.
+        if changed and (not before or not self._blocked or elapsed > 250):
+            self.log(
+                f"blocking {self._blocked} ranges with {len(self._own_ids)} filters, "
+                f"applied in {elapsed}ms"
+                if self._blocked
+                else "blocking off"
+            )
         return True
 
-    def _apply(self, exes: tuple[str, ...], groups: Groups, key: str) -> None:
-        started = time.monotonic()
-        with self._lock:
-            self._applying = True
-            self._error = ""
-        desired = self._desired(exes, groups)
-        logged = False
-        try:
-            if not desired:
-                self._suspend()
-                return
-            # A launch after a clean exit can reuse the stored rule set. If the
-            # rules were removed behind our back, the enable call fails and the
-            # full rewrite below runs instead.
-            if (
-                self._applied is None
-                and key == self._saved_key
-                and self._saved_rules == len(desired)
-                and self._enable_only(desired, key)
-            ):
-                elapsed = int((time.monotonic() - started) * 1000)
-                with self._lock:
-                    self._rules = len(desired)
-                    self._last_ms = elapsed
-                self.log(f"firewall: {len(desired)} rules enabled in {elapsed}ms")
-                logged = True
-                return
-
-            changed = {
-                name: value
-                for name, value in desired.items()
-                if self._applied is None or self._applied.get(name) != value
-            }
-            if self._applied is not None and not changed:
-                if self._enable_only(desired, key):
-                    elapsed = int((time.monotonic() - started) * 1000)
-                    with self._lock:
-                        self._last_ms = elapsed
-                    self.log(
-                        f"firewall: {len(desired)} rules re-enabled in {elapsed}ms"
-                    )
-                    logged = True
-                    return
-
-            lines = [
-                "$ErrorActionPreference = 'Stop'",
-                "$keep = @()",
+    def _apply(self, exes: tuple[str, ...], plan: Plan) -> set[str]:
+        if self._session is None:
+            if not (exes and plan.blocked):
+                self._blocked = 0
+                return set()
+            self._session = self._session_factory()
+            self._subscribe()
+        apps = self._app_ids(exes)
+        wanted = plan.groups() if apps else {}
+        same_apps = apps == self._apps
+        changed = {
+            name
+            for name in {*wanted, *self._active}
+            if not same_apps
+            or wanted.get(name, ()) != self._active.get(name, ((), []))[0]
+        }
+        if changed:
+            order = sorted(name for name in changed if name in wanted)
+            rules = [rule for name in order for rule in wanted[name]]
+            stale = [
+                filter_id
+                for name in changed
+                for filter_id in self._active.get(name, ((), []))[1]
             ]
-            for name in desired:
-                lines.append(f"$keep += {_ps_quote(name)}")
-            ordered = sorted(changed.items(), key=lambda item: item[1][2] != "Outbound")
-            for rule, (exe, cidrs, direction) in ordered:
-                addresses = ",".join(_ps_quote(cidr) for cidr in cidrs)
-                lines.extend(
-                    [
-                        f"$name = {_ps_quote(rule)}",
-                        "$rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue",
-                        "if ($null -eq $rule) {",
-                        "  New-NetFirewallRule -DisplayName $name "
-                        f"-Direction {direction} -Action Block -Protocol UDP "
-                        f"-Program {_ps_quote(exe)} "
-                        f"-RemoteAddress @({addresses}) "
-                        "-Profile Any -Enabled True | Out-Null",
-                        "} else {",
-                        "  $rule | Get-NetFirewallApplicationFilter "
-                        f"| Set-NetFirewallApplicationFilter -Program {_ps_quote(exe)}",
-                        "  $rule | Get-NetFirewallAddressFilter "
-                        f"| Set-NetFirewallAddressFilter -RemoteAddress @({addresses})",
-                        "  $rule | Set-NetFirewallRule -Enabled True -Action Block "
-                        f"-Direction {direction}",
-                        "}",
-                    ]
-                )
-            # Enable every desired rule. Rules that were only disabled by a pause
-            # are not in $changed but still need to come back on.
-            lines.append(
-                "foreach ($n in $keep) { Enable-NetFirewallRule -DisplayName $n }"
-            )
-            self._run_script("\n".join(lines))
-            self._applied = dict(desired)
-            self._enabled = True
-            self._retry_at = 0.0
-            self._rules = len(desired)
-            self._saved_key = key
-            self._saved_rules = len(desired)
-            _save_state(key, len(desired), tuple(desired))
-            elapsed = int((time.monotonic() - started) * 1000)
-            with self._lock:
-                self._last_ms = elapsed
-            self.log(
-                f"firewall: {len(desired)} block rules, "
-                f"{sum(len(cidrs) for _, cidrs in groups)} ranges in {elapsed}ms"
-            )
-            logged = True
-            # Pruning old names can take a while on a store left by an older
-            # build. It runs after the new rules are live so cleanup cannot
-            # postpone protection or inflate the reported apply time.
-            self._prune(set(desired))
-        except Exception as exc:
-            self._applied = None
-            # A failed build can take minutes. Retrying every sync turns that
-            # into a loop of PowerShell processes, so wait before trying again.
-            self._retry_at = time.monotonic() + 60.0
-            with self._lock:
-                self._error = f"{type(exc).__name__}: {exc}"
-            self.log(f"firewall failed: {type(exc).__name__}: {exc}")
-        finally:
-            elapsed = int((time.monotonic() - started) * 1000)
-            with self._lock:
-                self._rules = len(desired) if self._applied is not None else 0
-                self._applying = False
-                self._last_ms = elapsed
-            if self._applied is not None and desired and not logged:
-                self.log(
-                    f"firewall: {len(desired)} block rules, "
-                    f"{sum(len(cidrs) for _, cidrs in groups)} ranges in {elapsed}ms"
-                )
+            added = iter(self._session.replace(stale, apps, rules))
+            for name in changed:
+                self._active.pop(name, None)
+            for name in order:
+                ids = [i for _ in wanted[name] for i in next(added)]
+                self._active[name] = (wanted[name], ids)
+            self._remember_ids()
+        self._apps = apps
+        self._blocked = plan.blocked if apps else 0
+        return changed
 
-    def _suspend(self, names: tuple[str, ...] | list[str] | None = None) -> None:
-        if names is None:
-            if self._applied:
-                names = tuple(self._applied)
-            else:
-                names = tuple(self._saved_names)
-        targets = [name for name in names if name]
-        if not targets:
-            with self._lock:
-                self._enabled = False
-                self._rules = 0
-            return
-        started = time.monotonic()
-        lines = ["$ErrorActionPreference = 'SilentlyContinue'"]
-        for name in targets:
-            lines.append(f"Disable-NetFirewallRule -DisplayName {_ps_quote(name)}")
-        try:
-            self._run_script("\n".join(lines), timeout=60)
-        except Exception as exc:
-            with self._lock:
-                self._error = f"{type(exc).__name__}: {exc}"
-            self.log(f"firewall suspend failed: {type(exc).__name__}: {exc}")
-            return
-        with self._lock:
-            self._enabled = False
-            self._rules = 0
-            self._last_ms = int((time.monotonic() - started) * 1000)
-        self.log(f"firewall: {len(targets)} rules suspended")
-
-    def _remove_rules(self) -> None:
-        script = (
-            "$ErrorActionPreference = 'SilentlyContinue'\n"
-            "Get-NetFirewallRule -DisplayName 'COD Ping King Block *' "
-            "| Remove-NetFirewallRule\n"
+    def _remember_ids(self) -> None:
+        self._own_ids = frozenset(
+            i
+            for name, (_, ids) in self._active.items()
+            if name in ("deny", "block", "live")
+            for i in ids
         )
-        try:
-            self._run_script(script)
-        except Exception as exc:
-            with self._lock:
-                self._error = f"{type(exc).__name__}: {exc}"
-            self.log(f"firewall remove failed: {type(exc).__name__}: {exc}")
+        # Drops are reported a moment late, by which time the filter that made
+        # them may already have been swapped out.
+        for filter_id in self._own_ids:
+            self._recent_ids[filter_id] = None
+            self._recent_ids.move_to_end(filter_id)
+        while len(self._recent_ids) > 4096:
+            self._recent_ids.popitem(last=False)
+
+    def _subscribe(self) -> None:
+        if self._on_drop is None:
             return
-        with self._lock:
-            self._applied = {}
-            self._enabled = False
-            self._rules = 0
-            self._saved_key = ""
-            self._saved_rules = 0
-            self._saved_names = []
-        _save_state("", 0, ())
-        self.log("firewall: rules removed")
+        try:
+            self._session.subscribe(self._dropped)
+            self._reports_drops = True
+        except OSError as exc:
+            self._reports_drops = False
+            self.log(f"dropped packets are not reported: {exc}")
+
+    def _dropped(self, filter_id: int, address: int, port: int) -> None:
+        if filter_id in self._own_ids or filter_id in self._recent_ids:
+            self._on_drop(str(ipaddress.IPv4Address(address)), port)
+
+    def _drop_session(self) -> None:
+        session, self._session = self._session, None
+        self._active = {}
+        self._apps = ()
+        self._own_ids = frozenset()
+        self._blocked = 0
+        self._reports_drops = False
+        if session is not None:
+            try:
+                session.close()
+            except Exception as exc:
+                self.log(f"closing the filters failed: {exc}")
+
+
+def legacy_rule_names() -> list[str]:
+    """Windows Firewall rules written by versions up to 2.1.4."""
+    try:
+        import winreg
+
+        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _LEGACY_RULES_KEY)
+    except (ImportError, OSError):
+        return []
+    names = set()
+    with key:
+        for index in range(winreg.QueryInfoKey(key)[1]):
+            try:
+                value = str(winreg.EnumValue(key, index)[1])
+            except OSError:
+                break
+            match = re.search(r"\|Name=(%s [^|]*)\|" % re.escape(LEGACY_PREFIX), value)
+            if match:
+                names.add(match.group(1))
+    return sorted(names)
+
+
+def remove_legacy_rules(log) -> None:
+    names = legacy_rule_names()
+    for name in names:
+        try:
+            subprocess.run(
+                ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={name}"],
+                capture_output=True,
+                timeout=30,
+                creationflags=0x08000000,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"old firewall rule {name} not removed: {exc}")
+    if names:
+        left = len(legacy_rule_names())
+        log(f"removed {len(names) - left} of {len(names)} old firewall rules")
+    if names or (paths.local_data_dir() / LEGACY_STATE).exists():
+        (paths.local_data_dir() / LEGACY_STATE).unlink(missing_ok=True)

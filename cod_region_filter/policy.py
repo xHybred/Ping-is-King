@@ -9,6 +9,7 @@ from typing import Iterable
 import yaml
 
 from .catalog import cidr_for, provider_label
+from .regions import canonical_cluster, canonical_key
 
 MODES = ("allowlist", "blocklist")
 UNKNOWN_CHOICES = ("allow", "deny")
@@ -74,6 +75,10 @@ def _str_list(value, name: str, errors: list[str]) -> list[str]:
     return [v.strip() for v in value if v.strip()]
 
 
+def _unique(convert, values: list[str]) -> list[str]:
+    return list(dict.fromkeys(convert(value) for value in values))
+
+
 def _mapping(value, name: str, errors: list[str]) -> dict:
     if value is None:
         return {}
@@ -115,8 +120,12 @@ def parse(text: str) -> tuple[Policy | None, list[str]]:
         errors.append("home needs numeric lat and lon")
 
     allow = _mapping(raw.get("allow"), "allow", errors)
-    policy.allow.regions = _str_list(allow.get("regions"), "allow.regions", errors)
-    policy.allow.clusters = _str_list(allow.get("clusters"), "allow.clusters", errors)
+    policy.allow.regions = _unique(
+        canonical_key, _str_list(allow.get("regions"), "allow.regions", errors)
+    )
+    policy.allow.clusters = _unique(
+        canonical_cluster, _str_list(allow.get("clusters"), "allow.clusters", errors)
+    )
     policy.allow.countries = [c.upper() for c in _str_list(allow.get("countries"), "allow.countries", errors)]
     policy.allow.pins = _str_list(allow.get("pins"), "allow.pins", errors)
     policy.allow.providers = _str_list(allow.get("providers"), "allow.providers", errors)
@@ -129,8 +138,12 @@ def parse(text: str) -> tuple[Policy | None, list[str]]:
         policy.allow.radius_km = 0.0
 
     deny = _mapping(raw.get("deny"), "deny", errors)
-    policy.deny.regions = _str_list(deny.get("regions"), "deny.regions", errors)
-    policy.deny.clusters = _str_list(deny.get("clusters"), "deny.clusters", errors)
+    policy.deny.regions = _unique(
+        canonical_key, _str_list(deny.get("regions"), "deny.regions", errors)
+    )
+    policy.deny.clusters = _unique(
+        canonical_cluster, _str_list(deny.get("clusters"), "deny.clusters", errors)
+    )
     policy.deny.countries = [c.upper() for c in _str_list(deny.get("countries"), "deny.countries", errors)]
     policy.deny.cidrs = _str_list(deny.get("cidrs"), "deny.cidrs", errors)
     policy.deny.providers = _str_list(deny.get("providers"), "deny.providers", errors)
@@ -229,6 +242,8 @@ class PolicyEngine:
     def __init__(self, policy: Policy | None = None) -> None:
         self.policy = policy or default_policy()
         self._clusters: dict[str, dict] = {}
+        self._countries: set[str] = set()
+        self.revision = 0
         self._radius_keys: set[str] = set()
         self._allowed: set[str] = set()
         self._denied: set[str] = set()
@@ -238,7 +253,12 @@ class PolicyEngine:
         self._service_ips: set[str] = set()
 
     def set_service_ips(self, ips: list[str]) -> None:
-        self._service_ips = set(ips)
+        if set(ips) != self._service_ips:
+            self._service_ips = set(ips)
+            self.revision += 1
+
+    def service_ips(self) -> set[str]:
+        return self._service_ips
 
     def is_service_ip(self, ip: str) -> bool:
         return ip in self._service_ips
@@ -252,14 +272,12 @@ class PolicyEngine:
         self._compile()
 
     def _compile(self) -> None:
+        self.revision += 1
         p = self.policy
         self._radius_keys = set()
         if p.home_lat is not None and p.home_lon is not None and p.allow.radius_km > 0:
             for key, cluster in self._clusters.items():
-                if cluster.get("lat") is None or cluster.get("lon") is None:
-                    continue
-                dist = haversine_km(p.home_lat, p.home_lon, cluster["lat"], cluster["lon"])
-                if dist <= p.allow.radius_km:
+                if self._in_radius(cluster):
                     self._radius_keys.add(key)
 
         self._allowed = set(p.allow.clusters) | self._radius_keys
@@ -267,6 +285,20 @@ class PolicyEngine:
         self._pins = set()
         self._provider_allow = {provider_label(name) for name in p.allow.providers}
         self._provider_deny = {provider_label(name) for name in p.deny.providers}
+        self._countries = (
+            set(p.allow.countries)
+            | {key.split("-")[0] for key in p.allow.regions}
+            | {key.split("|")[0] for key in self._allowed}
+        )
+
+    def _in_radius(self, cluster: dict) -> bool:
+        p = self.policy
+        if p.home_lat is None or p.home_lon is None or not p.allow.radius_km:
+            return False
+        if cluster.get("lat") is None or cluster.get("lon") is None:
+            return False
+        distance = haversine_km(p.home_lat, p.home_lon, cluster["lat"], cluster["lon"])
+        return distance <= p.allow.radius_km
 
     def _allow_match(self, cluster: dict | None, rec) -> str | None:
         if cluster is None:
@@ -274,6 +306,8 @@ class PolicyEngine:
         p = self.policy
         if cluster["key"] in self._allowed:
             return "radius" if cluster["key"] in self._radius_keys else "cluster"
+        if cluster["key"] not in self._clusters and self._in_radius(cluster):
+            return "radius"
         if cluster.get("region_key") and cluster["region_key"] in p.allow.regions:
             return "region"
         if cluster.get("country_code") and cluster["country_code"].upper() in p.allow.countries:
@@ -292,7 +326,24 @@ class PolicyEngine:
         located = (rec is not None and bool(rec.city)) or bool(
             cluster is not None and cluster.get("city")
         )
-        cluster = cluster or (self._clusters.get(rec.cluster) if rec is not None else None)
+        if cluster is None and rec is not None:
+            cluster = self._clusters.get(rec.cluster)
+            if cluster is None and rec.city:
+                # A place seen for the first time is not grouped yet.
+                cluster = {
+                    "key": rec.cluster,
+                    "city": rec.city,
+                    "region_key": rec.region_key,
+                    "country_code": rec.country_code,
+                    "lat": rec.lat,
+                    "lon": rec.lon,
+                }
+        if not located and p.mode == "allowlist":
+            # The country alone settles it when nothing there is allowed.
+            country = (
+                rec.country_code if rec is not None else (cluster or {}).get("country_code")
+            )
+            located = bool(country) and country.upper() not in self._countries
 
         if rec is not None and (rec.cidr in p.deny.cidrs):
             return {"allow": False, "reason": f"Denied range {rec.cidr}", "kind": "deny"}

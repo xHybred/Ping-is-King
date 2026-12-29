@@ -22,6 +22,8 @@ from collections import Counter
 
 import requests
 
+from .regions import canonical
+
 log = logging.getLogger(__name__)
 
 TIMEOUT_S = 45
@@ -41,43 +43,6 @@ SOURCES = (
         "home": "https://github.com/zFF2/cod-server-list",
     },
 )
-
-# Live lookups return two-letter codes while the community list returns full
-# state names. Without normalising, "Ohio" and "OH" become separate regions.
-US_STATES = {
-    "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR",
-    "California": "CA", "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE",
-    "District of Columbia": "DC", "Florida": "FL", "Georgia": "GA", "Hawaii": "HI",
-    "Idaho": "ID", "Illinois": "IL", "Indiana": "IN", "Iowa": "IA", "Kansas": "KS",
-    "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD",
-    "Massachusetts": "MA", "Michigan": "MI", "Minnesota": "MN", "Mississippi": "MS",
-    "Missouri": "MO", "Montana": "MT", "Nebraska": "NE", "Nevada": "NV",
-    "New Hampshire": "NH", "New Jersey": "NJ", "New Mexico": "NM", "New York": "NY",
-    "North Carolina": "NC", "North Dakota": "ND", "Ohio": "OH", "Oklahoma": "OK",
-    "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI",
-    "South Carolina": "SC", "South Dakota": "SD", "Tennessee": "TN", "Texas": "TX",
-    "Utah": "UT", "Vermont": "VT", "Virginia": "VA", "Washington": "WA",
-    "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY",
-}
-
-CA_PROVINCES = {
-    "Alberta": "AB", "British Columbia": "BC", "Manitoba": "MB",
-    "New Brunswick": "NB", "Newfoundland and Labrador": "NL",
-    "Northwest Territories": "NT", "Nova Scotia": "NS", "Nunavut": "NU",
-    "Ontario": "ON", "Prince Edward Island": "PE", "Quebec": "QC",
-    "Saskatchewan": "SK", "Yukon": "YT",
-}
-
-
-def _region_code(country_code: str, subdivision: str) -> str:
-    if not subdivision:
-        return ""
-    if country_code == "US":
-        return US_STATES.get(subdivision, subdivision)
-    if country_code == "CA":
-        return CA_PROVINCES.get(subdivision, subdivision)
-    return subdivision
-
 
 def _public_ip(value: str) -> bool:
     try:
@@ -145,7 +110,7 @@ def parse_geo_list(payload: bytes) -> list[dict]:
                 "cidr": cidr,
                 "city": city,
                 "region": subdivision,
-                "region_code": _region_code(cc, subdivision),
+                "region_code": canonical(cc, "", subdivision, city)[0],
                 "country": country,
                 "country_code": cc,
                 "lat": lat,
