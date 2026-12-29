@@ -10,13 +10,24 @@ import threading
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
 from . import paths, regions
+from .cidr import mask, parse_v4
 
 # Raised when stored values need a one-time correction, see Catalog._migrate.
 DATA_VERSION = 2
+
+# Columns the Servers screen can sort by.
+SORT_COLUMNS = {
+    "cidr": "address(cidr)",
+    "city": "city = '', city",
+    "provider": "provider = '', host",
+    "rtt_ms": "rtt_ms IS NULL, rtt_ms",
+    "bytes": "bytes",
+}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ranges (
@@ -63,6 +74,7 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+@lru_cache(maxsize=4096)
 def cidr_for(ip: str) -> str:
     addr = ipaddress.ip_address(ip)
     prefix = 24 if addr.version == 4 else 48
@@ -90,6 +102,7 @@ def asn_value(value) -> int:
         return 0
 
 
+@lru_cache(maxsize=4096)
 def provider_label(provider: str, asn: int = 0) -> str:
     """Collapse hosting brand names onto the family a player would recognise.
 
@@ -173,7 +186,8 @@ class RangeIndex:
         fallback: "RangeIndex | None" = None,
     ) -> None:
         self._nets: dict[tuple[int, int, int], RangeRecord] = {}
-        self._prefixes: set[int] = set()
+        self._v4_prefixes: tuple[int, ...] = ()
+        self._v6_prefixes: tuple[int, ...] = ()
         self._fallback = fallback
         for rec in records:
             self.put(rec)
@@ -184,38 +198,51 @@ class RangeIndex:
     def records(self) -> list[RangeRecord]:
         return list(self._nets.values())
 
-    def put(self, rec: RangeRecord) -> None:
+    @staticmethod
+    def _key(cidr: str) -> tuple[int, int, int] | None:
+        net = parse_v4(cidr)
+        if net is not None:
+            return 4, *net
         try:
-            net = ipaddress.ip_network(rec.cidr, strict=False)
-        except ValueError:
-            return
-        self._nets[(net.version, int(net.network_address), net.prefixlen)] = rec
-        # Rebound, not edited: another thread may be walking the old set.
-        if net.prefixlen not in self._prefixes:
-            self._prefixes = self._prefixes | {net.prefixlen}
-
-    def drop(self, cidr: str) -> None:
-        try:
-            net = ipaddress.ip_network(cidr, strict=False)
-        except ValueError:
-            return
-        self._nets.pop((net.version, int(net.network_address), net.prefixlen), None)
-
-    def find(self, ip: str) -> RangeRecord | None:
-        try:
-            addr = ipaddress.ip_address(ip)
+            other = ipaddress.ip_network(cidr, strict=False)
         except ValueError:
             return None
-        bits = 32 if addr.version == 4 else 128
-        value = int(addr)
+        return other.version, int(other.network_address), other.prefixlen
+
+    def put(self, rec: RangeRecord) -> None:
+        key = self._key(rec.cidr)
+        if key is None:
+            return
+        self._nets[key] = rec
+        # Rebound, not edited: another thread may be walking the old tuple.
+        name = "_v4_prefixes" if key[0] == 4 else "_v6_prefixes"
+        known = getattr(self, name)
+        if key[2] not in known:
+            setattr(self, name, tuple(sorted({*known, key[2]}, reverse=True)))
+
+    def drop(self, cidr: str) -> None:
+        key = self._key(cidr)
+        if key is not None:
+            self._nets.pop(key, None)
+
+    def find(self, ip: str) -> RangeRecord | None:
         found = None
-        for prefix in sorted(self._prefixes, reverse=True):
-            if prefix > bits:
-                continue
-            mask = ((1 << prefix) - 1) << (bits - prefix) if prefix else 0
-            found = self._nets.get((addr.version, value & mask, prefix))
-            if found is not None:
-                break
+        net = parse_v4(ip)
+        if net is not None and net[1] == 32:
+            for prefix in self._v4_prefixes:
+                found = self._nets.get((4, net[0] & mask(prefix), prefix))
+                if found is not None:
+                    break
+        else:
+            try:
+                value = int(ipaddress.IPv6Address(ip))
+            except ValueError:
+                return None
+            for prefix in self._v6_prefixes:
+                shift = 128 - prefix
+                found = self._nets.get((6, value >> shift << shift, prefix))
+                if found is not None:
+                    break
         if self._fallback is None or (
             found is not None and (found.city or found.is_service)
         ):
@@ -232,6 +259,10 @@ class Catalog:
         self._pending_lock = threading.Lock()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._conn.create_function("host", 2, provider_label, deterministic=True)
+        self._conn.create_function(
+            "address", 1, lambda cidr: (parse_v4(cidr) or (0,))[0], deterministic=True
+        )
         # WAL keeps readers off the writer's back and NORMAL avoids an fsync per
         # commit. The packet thread should never wait on a disk flush.
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -245,6 +276,7 @@ class Catalog:
         self._hosts = RangeIndex()
         self._dirty_cidrs: set[str] = set()
         self._version = 0
+        self._traffic = 0
         self._touch()
 
     def _migrate(self) -> None:
@@ -309,6 +341,11 @@ class Catalog:
     @property
     def version(self) -> int:
         return self._version
+
+    @property
+    def traffic(self) -> int:
+        """Changes whenever stored traffic counters or pings do."""
+        return self._traffic
 
     def close(self) -> None:
         with self._lock:
@@ -471,6 +508,7 @@ class Catalog:
                     )
             self._fill_from_hosts(inserted)
             self._conn.commit()
+            self._traffic += 1
             # Traffic counters are not part of a decision, so an update must
             # not invalidate the index. A new range still has to be visible.
             for cidr in inserted:
@@ -692,8 +730,8 @@ class Catalog:
             lat=r["lat"],
             lon=r["lon"],
             is_service=bool(r["is_service"]),
-            cluster=cluster_key(dict(r)),
-            region_key=region_key(dict(r)),
+            cluster=f"{r['country_code'] or 'XX'}|{r['region_code']}|{r['city']}",
+            region_key=f"{r['country_code'] or 'XX'}-{r['region_code']}".rstrip("-"),
             source=r["source"],
             asn=r["asn"] or 0,
             provider=r["provider"] or "",
@@ -729,75 +767,33 @@ class Catalog:
             return self._index
 
     def clusters(self) -> list[dict]:
-        rows = self._conn.execute(
-            "SELECT * FROM ranges WHERE is_service = 0"
-        ).fetchall()
-        groups: dict[str, dict] = {}
-        for r in rows:
-            row = dict(r)
-            if row["lat"] is None or row["lon"] is None:
-                continue
-            key = cluster_key(row)
-            g = groups.get(key)
-            if g is None:
-                g = groups[key] = {
-                    "key": key,
-                    "city": row["city"],
-                    "region": row["region"],
-                    "region_code": row["region_code"],
-                    "country": row["country"],
-                    "country_code": row["country_code"],
-                    "lat_sum": 0.0,
-                    "lon_sum": 0.0,
-                    "cidrs": [],
-                    "server_count": 0,
-                    "packets": 0,
-                    "bytes": 0,
-                    "pings": [],
-                    "max_confidence": 0.0,
-                    "last_seen": "",
-                }
-            g["lat_sum"] += row["lat"]
-            g["lon_sum"] += row["lon"]
-            g["cidrs"].append(row["cidr"])
-            g["server_count"] += 1
-            g["packets"] += row["packets"]
-            g["bytes"] += row["bytes"]
-            if row["rtt_ms"]:
-                g["pings"].append(row["rtt_ms"])
-            g["max_confidence"] = max(g["max_confidence"], row["confidence"])
-            g["last_seen"] = max(g["last_seen"], row["last_seen"])
-
+        """Located ranges grouped by city."""
+        where = "WHERE is_service = 0 AND lat IS NOT NULL AND lon IS NOT NULL"
+        pings: dict[tuple, list[float]] = {}
+        for r in self._conn.execute(
+            f"SELECT country_code, region_code, city, rtt_ms FROM ranges {where} "
+            "AND rtt_ms > 0"
+        ):
+            pings.setdefault(tuple(r)[:3], []).append(r["rtt_ms"])
         out = []
-        for g in groups.values():
-            n = max(1, g["server_count"])
-            out.append(
-                {
-                    "key": g["key"],
-                    "label": g["city"] or "Unknown city",
-                    "city": g["city"],
-                    "region": g["region"],
-                    "region_code": g["region_code"],
-                    "region_key": f"{g['country_code'] or 'XX'}-{g['region_code'] or ''}".rstrip(
-                        "-"
-                    ),
-                    "country": g["country"],
-                    "country_code": g["country_code"],
-                    "lat": g["lat_sum"] / n,
-                    "lon": g["lon_sum"] / n,
-                    "cidrs": g["cidrs"],
-                    "server_count": g["server_count"],
-                    "packets": g["packets"],
-                    "bytes": g["bytes"],
-                    "avg_rtt_ms": round(fast_reply(g["pings"])) if g["pings"] else None,
-                    "observed": g["packets"] > 0,
-                    "confidence": round(g["max_confidence"], 2),
-                    "last_seen": g["last_seen"],
-                }
+        for r in self._conn.execute(
+            "SELECT country_code, region_code, city, MAX(region) AS region, "
+            "MAX(country) AS country, AVG(lat) AS lat, AVG(lon) AS lon, "
+            "COUNT(*) AS server_count, SUM(packets) AS packets, SUM(bytes) AS bytes, "
+            "MAX(confidence) AS confidence, MAX(last_seen) AS last_seen "
+            f"FROM ranges {where} GROUP BY country_code, region_code, city "
+            "ORDER BY SUM(bytes) DESC, country_code, region_code, city"
+        ):
+            row = dict(r)
+            samples = pings.get((r["country_code"], r["region_code"], r["city"]))
+            row.update(
+                key=cluster_key(row),
+                region_key=region_key(row),
+                avg_rtt_ms=round(fast_reply(samples)) if samples else None,
+                observed=row["packets"] > 0,
+                confidence=round(row["confidence"], 2),
             )
-        out.sort(
-            key=lambda c: (-c["bytes"], c["country_code"], c["region_code"], c["city"])
-        )
+            out.append(row)
         return out
 
     def unlocated_observed(self, limit: int = 120) -> list[str]:
@@ -808,79 +804,86 @@ class Catalog:
         ).fetchall()
         return [r["cidr"] for r in rows]
 
-    def servers(self, query: str = "", limit: int = 400) -> list[dict]:
+    def servers(
+        self,
+        query: str = "",
+        played: bool = False,
+        sort: str = "bytes",
+        descending: bool = True,
+    ) -> list[dict]:
+        """Every known server range that matches, in display order."""
         sql = (
-            "SELECT cidr, city, region, region_code, country, country_code, lat, lon, source, "
-            "asn, provider, confidence, is_service, packets, bytes, rtt_ms, "
-            "last_seen FROM ranges "
-            "WHERE is_service = 0"
+            "SELECT cidr, city, region, country, country_code, asn, provider, "
+            "packets, bytes, rtt_ms, last_seen, host(provider, asn) AS host "
+            "FROM ranges WHERE is_service = 0"
         )
-        params: list = []
-        if query:
-            like = f"%{query}%"
+        params: list[str] = []
+        for word in query.split():
+            like = f"%{word}%"
             sql += (
                 " AND (cidr LIKE ? OR city LIKE ? OR region LIKE ? OR country LIKE ? "
-                "OR provider LIKE ?)"
+                "OR provider LIKE ? OR host LIKE ?)"
             )
-            params += [like, like, like, like, like]
-        sql += " ORDER BY bytes DESC, last_seen DESC LIMIT ?"
-        params.append(limit)
-        return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+            params += [like] * 6
+        if played:
+            sql += " AND packets > 0"
+        # Empty values stay last in both directions.
+        *blank, column = SORT_COLUMNS.get(sort, "bytes").split(", ")
+        order = [*blank, f"{column} {'DESC' if descending else 'ASC'}", "last_seen DESC", "cidr"]
+        sql += " ORDER BY " + ", ".join(order)
+        return [dict(r) for r in self._conn.execute(sql, params)]
 
     def providers(self) -> dict:
         """Server counts and observed quality grouped by the hosting provider."""
         rows = self._conn.execute(
-            "SELECT provider, asn, region_code, country_code, packets, bytes, rtt_ms "
-            "FROM ranges WHERE is_service = 0"
-        ).fetchall()
+            "SELECT TRIM(provider) AS provider, asn, region_code, country_code, "
+            "COUNT(*) AS servers, SUM(packets) AS packets, SUM(bytes) AS bytes, "
+            "SUM(CASE WHEN rtt_ms > 0 THEN rtt_ms * MAX(1, packets) ELSE 0 END) AS rtt_sum, "
+            "SUM(CASE WHEN rtt_ms > 0 THEN MAX(1, packets) ELSE 0 END) AS rtt_weight "
+            "FROM ranges WHERE is_service = 0 "
+            "GROUP BY TRIM(provider), asn, region_code, country_code"
+        )
         groups: dict[str, dict] = {}
         unknown = 0
         for row in rows:
-            raw = (row["provider"] or "").strip()
-            if not raw:
-                unknown += 1
+            if not row["provider"]:
+                unknown += row["servers"]
                 continue
             asn = row["asn"] or 0
-            name = provider_label(raw, asn)
-            key = name.lower()
-            g = groups.get(key)
-            if g is None:
-                g = groups[key] = {
+            name = provider_label(row["provider"], asn)
+            g = groups.setdefault(
+                name.lower(),
+                {
                     "provider": name,
-                    "asns": {},
+                    "asns": Counter(),
                     "servers": 0,
                     "regions": set(),
                     "packets": 0,
                     "bytes": 0,
-                    "rtt_weighted": 0.0,
+                    "rtt_sum": 0.0,
                     "rtt_weight": 0,
-                }
-            if asn:
-                g["asns"][asn] = g["asns"].get(asn, 0) + 1
-            g["servers"] += 1
-            if row["region_code"] and row["country_code"]:
-                g["regions"].add(f"{row['country_code']}-{row['region_code']}")
-            g["packets"] += row["packets"]
-            g["bytes"] += row["bytes"]
-            if row["rtt_ms"]:
-                weight = max(1, row["packets"])
-                g["rtt_weighted"] += row["rtt_ms"] * weight
-                g["rtt_weight"] += weight
-        out = []
-        for g in groups.values():
-            out.append(
-                {
-                    "provider": g["provider"],
-                    "asn": max(g["asns"], key=g["asns"].get) if g["asns"] else 0,
-                    "servers": g["servers"],
-                    "regions": len(g["regions"]),
-                    "packets": g["packets"],
-                    "bytes": g["bytes"],
-                    "avg_rtt_ms": round(g["rtt_weighted"] / g["rtt_weight"])
-                    if g["rtt_weight"]
-                    else None,
-                }
+                },
             )
+            if asn:
+                g["asns"][asn] += row["servers"]
+            if row["region_code"] and row["country_code"]:
+                g["regions"].add((row["country_code"], row["region_code"]))
+            for column in ("servers", "packets", "bytes", "rtt_sum", "rtt_weight"):
+                g[column] += row[column]
+        out = [
+            {
+                "provider": g["provider"],
+                "asn": g["asns"].most_common(1)[0][0] if g["asns"] else 0,
+                "servers": g["servers"],
+                "regions": len(g["regions"]),
+                "packets": g["packets"],
+                "bytes": g["bytes"],
+                "avg_rtt_ms": round(g["rtt_sum"] / g["rtt_weight"])
+                if g["rtt_weight"]
+                else None,
+            }
+            for g in groups.values()
+        ]
         out.sort(key=lambda p: (-p["servers"], p["provider"]))
         return {"providers": out, "unknown": unknown}
 

@@ -182,7 +182,7 @@ def test_parse_rejects_bad_region_type():
 
 def test_lint_warns_on_empty_allowlist():
     warnings = lint(Policy())
-    assert warnings and "No regions" in warnings[0]
+    assert warnings and "No region is allowed" in warnings[0]
 
 
 def test_fresh_install_blocks_nothing():
@@ -268,3 +268,13 @@ def test_manual_pin_bypasses_provider_allow_list():
     eng = engine(p)
     rec = Rec("8.8.4.0/24", OHIO["key"], provider="Google LLC", asn=15169)
     assert eng.decide("8.8.4.4", rec, OHIO)["allow"] is True
+
+
+def test_denied_places_are_denied_without_a_catalog_record():
+    engine = PolicyEngine(Policy(mode="blocklist", deny=DenySpec(regions=["US-TX"], countries=["JP"])))
+    texas = {"key": "a", "city": "Dallas", "region_key": "US-TX", "country_code": "US"}
+    tokyo = {"key": "b", "city": "Tokyo", "region_key": "JP-13", "country_code": "JP"}
+    ohio = {"key": "c", "city": "Columbus", "region_key": "US-OH", "country_code": "US"}
+    assert engine.decide("0.0.0.0", None, texas)["kind"] == "deny"
+    assert engine.decide("0.0.0.0", None, tokyo)["kind"] == "deny"
+    assert engine.decide("0.0.0.0", None, ohio)["allow"]

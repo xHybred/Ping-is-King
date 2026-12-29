@@ -9,29 +9,22 @@ from __future__ import annotations
 import threading
 from typing import Callable
 
+from . import paths
+
 
 def available() -> bool:
     try:
         import pystray  # noqa: F401
-        from PIL import Image, ImageDraw  # noqa: F401
+        from PIL import Image  # noqa: F401
     except Exception:
         return False
     return True
 
 
 def _icon_image():
-    from PIL import Image, ImageDraw
+    from PIL import Image
 
-    size = 64
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((2, 2, size - 2, size - 2), fill=(24, 100, 171, 255))
-    draw.ellipse((16, 16, size - 16, size - 16), outline=(255, 255, 255, 255), width=4)
-    draw.line((32, 10, 32, 20), fill=(255, 255, 255, 255), width=3)
-    draw.line((32, 44, 32, 54), fill=(255, 255, 255, 255), width=3)
-    draw.line((10, 32, 20, 32), fill=(255, 255, 255, 255), width=3)
-    draw.line((44, 32, 54, 32), fill=(255, 255, 255, 255), width=3)
-    return image
+    return Image.open(paths.ui_dir() / "icon.png")
 
 
 class TrayController:

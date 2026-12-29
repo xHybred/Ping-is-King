@@ -171,9 +171,10 @@ class AppState:
             "error": "",
         }
         self._logger = logging.getLogger("cod-ping-king")
+        # Called with the new value whenever filtering is switched on or off.
+        self.on_filtering = lambda on: None
         self._read_update_result()
         self._apply_hosts()
-        self._pin_services()
         self._log_policy("loaded")
 
     # -- setup -----------------------------------------------------------
@@ -193,11 +194,9 @@ class AppState:
             return policy_mod.default_policy()
         return parsed
 
-    def _refresh_services(self) -> None:
-        if not self._stop.is_set():
-            self._pin_services()
-
     def _pin_services(self) -> None:
+        if self._stop.is_set():
+            return
         try:
             ips = services.resolve_services()
         except Exception as exc:
@@ -206,6 +205,7 @@ class AppState:
         if ips:
             self.catalog.mark_service(ips)
             self.policy_engine.set_service_ips(ips)
+            self._guard_wake.set()
             self.log(f"service pins: {len(ips)} endpoints")
 
     def _log_policy(self, event: str) -> None:
@@ -251,12 +251,12 @@ class AppState:
         if not self.driver:
             return {
                 "ok": False,
-                "error": "Traffic capture is unavailable. Reinstall the app.",
+                "error": "A part of the app is missing. Reinstall it.",
             }
         if not self.elevated:
             return {
                 "ok": False,
-                "error": "Restart as administrator to observe traffic.",
+                "error": "Restart the app as administrator first.",
             }
         old = self.capture
         old.stop()
@@ -301,8 +301,10 @@ class AppState:
         last_flush = 0.0
         last_refresh = 0.0
         last_geo = 0.0
-        last_services = 0.0
+        last_services = -600.0
+        seen_traffic = self.catalog.traffic
         last_hosts = -3600.0
+        last_traffic = 0.0
         while not self._stop.is_set():
             now = time.monotonic()
             self.engine.tick()
@@ -320,17 +322,26 @@ class AppState:
                     # instead of on change was taking the GIL away from capture
                     # every five seconds while the game was running.
                     self._seen_version = self.catalog.version
+                    seen_traffic = self.catalog.traffic
+                    last_traffic = now
                     self.refresh_catalog()
+                elif self.catalog.traffic != seen_traffic and now - last_traffic >= 15.0:
+                    # New pings and played regions, with the same places as before.
+                    seen_traffic = self.catalog.traffic
+                    last_traffic = now
+                    self._load_clusters()
+                    if self.policy_engine.policy.max_rtt_ms:
+                        self.policy_engine.set_clusters(self._clusters)
             if now - last_geo >= 1.0:
                 last_geo = now
                 if self.config.get("auto_geolocate", True):
                     self._queue_geo()
-            if now - last_services > 600.0:
+            if now - last_services >= 600.0:
                 last_services = now
                 # Demonware and the platform frontends move between addresses;
                 # a pin list resolved only at launch goes stale.
                 threading.Thread(
-                    target=self._refresh_services, name="services", daemon=True
+                    target=self._pin_services, name="services", daemon=True
                 ).start()
             if now - last_hosts >= 3600.0:
                 last_hosts = now
@@ -480,11 +491,13 @@ class AppState:
         self.catalog.resolve_location(cidr, result)
         self._guard_wake.set()
 
-    def refresh_catalog(self) -> None:
+    def _load_clusters(self) -> None:
         self._clusters = self.catalog.clusters()
         self._regions = self._group_regions(self._clusters)
+
+    def refresh_catalog(self) -> None:
+        self._load_clusters()
         self.policy_engine.set_clusters(self._clusters)
-        self._clusters_by_key = {c["key"]: c for c in self._clusters}
 
     @staticmethod
     def _group_regions(clusters: list[dict]) -> list[dict]:
@@ -568,7 +581,6 @@ class AppState:
                 }
             self.policy_engine.set_policy(p)
             self.policy_error = ""
-        self.refresh_catalog()
         self._guard_wake.set()
         self._log_policy("saved")
         return {"ok": True, "errors": [], "warnings": warnings}
@@ -588,6 +600,8 @@ class AppState:
                 else:
                     current.discard(key)
             p.allow.regions = sorted(current)
+            if enabled:
+                p.deny.regions = [k for k in p.deny.regions if k not in keys]
 
         return self.update_policy(mutate)
 
@@ -639,8 +653,8 @@ class AppState:
             # Blocking auth, lobby or CDN endpoints breaks online play entirely.
             return {
                 "ok": False,
-                "error": "This endpoint belongs to a game service and cannot be blocked.",
-                "errors": ["Game service endpoints are always allowed."],
+                "error": "The game needs this server for sign-in or lobbies, so it can't be blocked.",
+                "errors": ["The game needs this server for sign-in or lobbies, so it can't be blocked."],
                 "warnings": [],
             }
 
@@ -658,8 +672,7 @@ class AppState:
             ports = self.engine.platform_ports(ip)
             if ports:
                 result["warnings"] = list(result.get("warnings") or []) + [
-                    f"This address also carries lobby traffic on port {ports[0]}. "
-                    "Unblock it if lobbies stop working."
+                    "Lobbies run on this server too. Unblock it if they stop working."
                 ]
         return result
 
@@ -679,7 +692,7 @@ class AppState:
     def detect_home(self) -> dict:
         result = geo.lookup_self()
         if not result:
-            return {"ok": False, "error": "Location lookup failed"}
+            return {"ok": False, "error": "Your location could not be found."}
         self.set_home(result["lat"], result["lon"])
         return {"ok": True, "home": result}
 
@@ -764,6 +777,7 @@ class AppState:
                 )
                 chosen = {r["key"] for r in densest[:6]}
             p.allow.regions = sorted(chosen)
+            p.deny.regions = [k for k in p.deny.regions if k not in chosen]
             p.mode = "allowlist"
             # An allowlist that admits unknown ranges is not an allowlist. New
             # ranges are denied until geolocation classifies them; soft mode
@@ -779,7 +793,7 @@ class AppState:
 
     def set_setting(self, key: str, value) -> dict:
         if key not in DEFAULT_CONFIG:
-            return {"ok": False, "error": f"unknown setting {key}"}
+            return {"ok": False, "error": f"Unknown setting: {key}"}
 
         if key == "start_with_windows":
             ok, error = set_run_at_startup(bool(value))
@@ -788,7 +802,7 @@ class AppState:
                 # actually has, instead of claiming a task that was never created.
                 return {
                     "ok": False,
-                    "error": error or "Windows did not accept the startup task.",
+                    "error": error or "Windows didn't allow the app to start by itself.",
                     "config": self.config,
                 }
 
@@ -799,6 +813,7 @@ class AppState:
         if key == "filtering":
             self.engine.set_filtering(bool(value))
             self._guard_wake.set()
+            self.on_filtering(bool(value))
         elif key == "auto_geolocate" and value:
             self._queue_geo()
         return {"ok": True, "config": self.config}
@@ -806,7 +821,7 @@ class AppState:
     def set_theme(self, name: str) -> dict:
         name = titlebar.normalise(name)
         if name not in titlebar.THEMES:
-            return {"ok": False, "error": f"unknown theme {name}"}
+            return {"ok": False, "error": f"Unknown theme: {name}"}
         result = self.set_setting("theme", name)
         titlebar.apply(name)
         return result
@@ -873,8 +888,9 @@ class AppState:
                 or c["country_code"] in allow_countries
             )
             item = dict(c)
-            item["in_allow"] = in_allow
-            item["allowed"] = self.policy_engine.decide("0.0.0.0", None, c)["allow"]
+            verdict = self.policy_engine.decide("0.0.0.0", None, c)
+            item["in_allow"] = in_allow and verdict["kind"] != "deny"
+            item["allowed"] = verdict["allow"]
             out.append(item)
         return out
 
@@ -897,24 +913,40 @@ class AppState:
             out.append(item)
         return out
 
-    def servers_payload(self, query: str = "", limit: int = 400) -> list[dict]:
+    def servers_payload(
+        self,
+        query: str = "",
+        show: str = "all",
+        sort: str = "bytes",
+        descending: bool = True,
+        limit: int = 200,
+    ) -> dict:
+        """One page of the server list and how many entries match in total."""
         index = self.catalog.index()
         streamer = self.streamer_mode()
-        out = []
-        for row in self.catalog.servers(query, limit):
-            rec = index.find(row["cidr"].split("/")[0])
-            verdict = self.policy_engine.decide(row["cidr"].split("/")[0], rec)
-            row = dict(row)
-            row["region_key"] = rec.region_key if rec else ""
+        page = []
+        total = 0
+        for row in self.catalog.servers(query, show == "played", sort, descending):
+            verdict = None
+            if show in ("allowed", "blocked"):
+                verdict = self._range_verdict(index, row["cidr"])
+                if verdict["allow"] != (show == "allowed"):
+                    continue
+            total += 1
+            if len(page) >= limit:
+                continue
+            verdict = verdict or self._range_verdict(index, row["cidr"])
             row["allowed"] = verdict["allow"]
             row["verdict"] = verdict["reason"]
-            row["provider"] = provider_label(
-                row.get("provider") or "", row.get("asn") or 0
-            )
+            row["provider"] = provider_label(row["provider"], row["asn"])
             if streamer:
                 row["cidr"] = "Hidden range"
-            out.append(row)
-        return out
+            page.append(row)
+        return {"rows": page, "total": total}
+
+    def _range_verdict(self, index, cidr: str) -> dict:
+        ip = cidr.split("/")[0]
+        return self.policy_engine.decide(ip, index.find(ip))
 
     def providers_payload(self) -> dict:
         data = self.catalog.providers()
@@ -1147,7 +1179,7 @@ class AppState:
         elif not self.driver:
             capture["status"] = "capture unavailable"
         elif capture.get("status") == "capture error":
-            driver_error = capture.get("error") or "Traffic capture could not start."
+            driver_error = capture.get("error") or "Windows didn't start the traffic monitor."
         engine_state = self.engine.state()
         streamer = self.streamer_mode()
         if streamer:
@@ -1162,7 +1194,7 @@ class AppState:
                 cancelled["cidr"] = "Hidden range"
         return {
             "state": engine_state,
-            "game": game,
+            "game": game.get("name", "") if isinstance(game, dict) else game or "",
             "capture": capture,
             "firewall": self.firewall.status,
             "elevated": self.elevated,
@@ -1181,7 +1213,7 @@ class AppState:
                 return {"ok": False, "error": "An update is already running."}
             self._catalog_update.update(
                 running=True,
-                message="Downloading public server lists...",
+                message="Downloading public server lists",
                 report=[],
                 finished_at=0.0,
             )
@@ -1204,16 +1236,18 @@ class AppState:
             self.refresh_catalog()
             reachable = [entry for entry in data["report"] if entry["ok"]]
             if reachable:
-                message = (
-                    f"Catalog updated from {len(reachable)} of "
-                    f"{len(data['report'])} sources."
-                )
+                message = "Server list updated."
+                if len(reachable) < len(data["report"]):
+                    message = (
+                        f"Server list updated from {len(reachable)} of "
+                        f"{len(data['report'])} sources."
+                    )
             else:
-                message = "No public source could be reached."
+                message = "The server lists could not be reached."
             report = data["report"]
         except Exception as exc:
             self._logger.exception("catalog update failed")
-            message = f"Catalog update failed: {exc}"
+            message = f"The server list could not be updated: {exc}"
             report = []
         with self._catalog_lock:
             self._catalog_update.update(
@@ -1275,7 +1309,7 @@ class AppState:
         if self.streamer_mode():
             return {
                 "ok": False,
-                "error": "Turn off streamer mode to export your policy.",
+                "error": "Turn off streamer mode to export your rules.",
             }
         docs = Path.home() / "Documents"
         target_dir = docs if docs.is_dir() else Path.home()
@@ -1300,5 +1334,6 @@ class AppState:
 
     def reset_catalog(self) -> dict:
         self.catalog.reset()
+        self.catalog.seed()
         self.refresh_catalog()
         return {"ok": True}

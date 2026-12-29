@@ -1,2147 +1,1379 @@
-/* COD Ping King UI. No framework, no build step. */
+/* COD Ping King interface. No framework, no build step. */
 
 const ICONS = {
-  dashboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"></rect></svg>',
-  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m9 4.5-5 2v13l5-2 6 2 5-2v-13l-5 2-6-2Z"></path><path d="M9 4.5v13M15 6.5v13"></path></svg>',
-  server: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4" width="17" height="6" rx="1.6"></rect><rect x="3.5" y="14" width="17" height="6" rx="1.6"></rect><path d="M7 7h.01M7 17h.01"></path></svg>',
-  rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4.5h14v15H5z"></path><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"></path></svg>',
-  diagnostics: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 18V9M9.3 18V5M14.7 18v-6M20 18v-9"></path><path d="M3 20.5h18"></path></svg>',
-  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"></circle><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18"></path></svg>',
+  dashboard: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  regions: '<path d="M12 21s7-6.1 7-11.2A7 7 0 0 0 5 9.8C5 14.9 12 21 12 21Z"/><circle cx="12" cy="9.8" r="2.5"/>',
+  servers: '<rect x="3.5" y="4" width="17" height="6.5" rx="1.8"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.8"/><path d="M7.2 7.2h.01M7.2 16.7h.01"/>',
+  rules: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  diagnostics: '<path d="M3.5 12h4l2.5-7 4 14 2.5-7h4"/>',
+  settings: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.3M12 18.2v2.3M3.5 12h2.3M18.2 12h2.3M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="m15.5 15.5 4 4"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>',
+  minus: '<path d="M6 12h12"/>',
+  home: '<path d="m4.5 11.5 7.5-7 7.5 7M6.5 10v9.5h11V10"/>',
+  world: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16"/>',
 };
 
-const SCREEN_META = {
-  dashboard: ["Dashboard", "Live view of the server you are connected to."],
-  regions: ["Regions", "Choose which parts of the world may host your matches."],
-  servers: ["Servers", "Every endpoint the catalog knows about, and its verdict."],
-  rules: ["Rules", "The policy file that decides what is allowed."],
-  diagnostics: ["Diagnostics", "What the app sees, and where its files live."],
-  settings: ["Settings", "Appearance, filtering and data."],
+const SCREENS = {
+  dashboard: ["Dashboard", "The server you are on and the ones before it."],
+  regions: ["Regions", "Pick the places that may host your matches."],
+  servers: ["Servers", "Every server the app knows, and whether you can be put on it."],
+  rules: ["Rules", "Edit the rules file directly for finer control."],
+  diagnostics: ["Diagnostics", "What the app sees right now."],
+  settings: ["Settings", "Changes apply right away."],
 };
 
-// pywebview injects window.pywebview after the page scripts start, so the
-// bridge can't be detected here. DEMO is resolved in apiReady().
-const DEMO_PARAM = new URLSearchParams(location.search).has("demo");
-// Docs screenshots pass "clean" so the preview banner stays out of the frame.
-const CLEAN_PARAM = new URLSearchParams(location.search).has("clean");
-// The loop banner needs a denied run; the preview can show it without waiting.
-const LOOP_PARAM = new URLSearchParams(location.search).has("loop");
-let DEMO = DEMO_PARAM;
+const params = new URLSearchParams(location.search);
+// Docs screenshots pass "clean" to keep the sample data notice out of the frame.
+const CLEAN = params.has("clean");
+const RECOMMENDED_MS = 40;
 
 const state = {
   boot: null,
-  screen: "dashboard",
-  cancelDismissed: false,
-  loopDismissed: false,
-  loopRegionKey: "",
-  regionMode: "all",
-  regionQuery: "",
-  serverQuery: "",
-  serverVerdict: "all",
-  serverSort: { key: "bytes", asc: false },
-  showSeed: false,
-  policyDirty: false,
-  lastPolicyText: "",
-  currentRegionKey: null,
-  regionPending: {},
-  updateDismissed: false,
-  updateAutoInstall: false,
-  updateInstallStarted: false,
-  updatePendingCheck: false,
-  wizardPreview: new URLSearchParams(location.search).has("wizard"),
+  demo: false,
   busy: false,
+  screen: "dashboard",
+  dismissed: { loop: false, cancel: 0 },
+  region: { filter: "all", query: "", pending: {} },
+  server: { tab: "servers", filter: "all", query: "", sort: "bytes", descending: true, request: 0 },
+  showAll: false,
+  view: null,
+  policyDirty: false,
+  updateRequested: false,
+  updateChecking: false,
+  wizardShown: false,
 };
 
-/* ------------------------------------------------------------------ */
-/* API adapter                                                        */
-/* ------------------------------------------------------------------ */
+/* ---------- bridge ---------- */
 
-let bridgeReady;
+let bridge;
 function apiReady() {
-  if (!bridgeReady) {
-    bridgeReady = new Promise((resolve) => {
-      if (DEMO_PARAM) return resolve();
-      if (window.pywebview && window.pywebview.api) {
-        DEMO = false;
-        return resolve();
-      }
-      let settled = false;
-      const settle = (live) => {
-        if (settled) return;
-        settled = true;
-        DEMO = !live;
-        resolve();
-      };
-      window.addEventListener("pywebviewready", () => settle(true), { once: true });
-      setTimeout(() => settle(false), 4000);
-    });
-  }
-  return bridgeReady;
+  bridge ||= new Promise((resolve) => {
+    const live = () => window.pywebview && window.pywebview.api;
+    const useDemo = () => {
+      state.demo = true;
+      const script = document.createElement("script");
+      script.src = "demo.js";
+      script.onload = () => resolve(window.demoApi);
+      document.head.appendChild(script);
+    };
+    if (params.has("demo")) return useDemo();
+    if (live()) return resolve(window.pywebview.api);
+    // pywebview adds its bridge after the page scripts have started.
+    const timer = setTimeout(useDemo, 4000);
+    window.addEventListener("pywebviewready", () => {
+      clearTimeout(timer);
+      resolve(window.pywebview.api);
+    }, { once: true });
+  });
+  return bridge;
 }
 
 async function call(method, ...args) {
-  await apiReady();
-  if (DEMO) return demoApi[method](...args);
-  if (!window.pywebview || !window.pywebview.api) {
-    throw new Error("The desktop bridge is not available. Run the app with python -m cod_region_filter.");
-  }
-  return window.pywebview.api[method](...args);
+  return (await apiReady())[method](...args);
 }
 
-/* ------------------------------------------------------------------ */
-/* Helpers                                                            */
-/* ------------------------------------------------------------------ */
+/* ---------- helpers ---------- */
 
-const $ = (sel) => document.querySelector(sel);
-const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+const on = (selector, event, handler) => $(selector).addEventListener(event, handler);
 
 function esc(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[ch]));
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }
 
-function fmtBytes(n) {
-  if (!n) return "0 B";
+// Polling repaints every two seconds. Untouched text keeps its selection,
+// scroll position and hover state.
+function setHTML(target, html) {
+  const el = typeof target === "string" ? $(target) : target;
+  if (el.lastHTML === html) return false;
+  el.lastHTML = html;
+  el.innerHTML = html;
+  return true;
+}
+
+function setText(selector, text) {
+  const el = $(selector);
+  if (el.textContent !== String(text)) el.textContent = text;
+}
+
+function setSegment(selector, value) {
+  $$(`${selector} button`).forEach((button) => {
+    const active = button.dataset.value === value;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active);
+  });
+}
+
+function facts(selector, rows) {
+  setHTML(selector, rows.map(([name, value]) => `<dt>${esc(name)}</dt><dd>${esc(value)}</dd>`).join(""));
+}
+
+const count = (n) => (n || 0).toLocaleString();
+const plural = (n, word) => `${count(n)} ${word}${n === 1 ? "" : "s"}`;
+const place = (...parts) => [...new Set(parts.filter(Boolean))].join(", ");
+
+function bytes(n) {
+  if (!n) return "–";
   const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = n;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
-  return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  while (n >= 1024 && unit < units.length - 1) { n /= 1024; unit += 1; }
+  return `${n >= 100 || unit === 0 ? Math.round(n) : n.toFixed(1)} ${units[unit]}`;
 }
 
-function fmtDuration(seconds) {
-  if (!seconds && seconds !== 0) return "--";
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
-  return m ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+function duration(seconds) {
+  if (seconds === null || seconds === undefined) return "–";
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return minutes ? `${minutes}m ${String(rest).padStart(2, "0")}s` : `${rest}s`;
 }
 
-function fmtPing(ms) {
-  return ms === null || ms === undefined ? "--" : `${Math.round(ms)} ms`;
+function pingClass(ms) {
+  if (!ms) return "";
+  return ms <= RECOMMENDED_MS ? "good" : ms <= 80 ? "fair" : "poor";
+}
+
+const ping = (ms) => (ms ? `<span class="${pingClass(ms)}">${Math.round(ms)} ms</span>` : "–");
+
+function when(iso) {
+  const date = new Date(iso || "");
+  if (Number.isNaN(date.getTime())) return "–";
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  if (date >= midnight) return `Today, ${time}`;
+  if (date >= midnight - 86_400_000) return `Yesterday, ${time}`;
+  return date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+}
+
+const REASONS = [
+  [/^Allowed by region$/, "In your regions"],
+  [/^Allowed by country$/, "Country is allowed"],
+  [/^Allowed by cluster$/, "City is allowed"],
+  [/^Allowed by radius$/, "Close to home"],
+  [/^Allowed by pin$/, "Address is allowed"],
+  [/^Not in allowlist$/, "Outside your regions"],
+  [/^Not in any rule$/, "Not on your block list"],
+  [/^Denied range/, "You blocked this server"],
+  [/^(Region denied|Denied region)/, "Region is blocked"],
+  [/^Denied country/, "Country is blocked"],
+  [/^Provider (.+) blocked$/, "$1 is blocked"],
+  [/^Provider (.+) not allowed$/, "$1 is not one of your hosts"],
+  [/^RTT (\d+) ms over limit$/, "$1 ms is over your ping limit"],
+  [/^Unclassified endpoint/, "Location unknown"],
+  [/^Filtering off$/, "Filtering was off"],
+  [/^Soft mode/, "Let through after a long search"],
+  [/^Platform traffic$/, "Lobby or voice server"],
+  [/^Not a game session yet$/, "Checking this server"],
+  [/^Game service endpoint$/, "Game service"],
+  [/^Outside your rules, not blocked/, "Outside your rules, but not blocked"],
+];
+
+function reason(text = "") {
+  for (const [pattern, words] of REASONS) {
+    const hit = pattern.exec(text);
+    if (hit) return words.replace("$1", hit[1]);
+  }
+  return text;
 }
 
 function toast(message, kind = "") {
+  if (!message) return;
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
   el.textContent = message;
   $("#toasts").appendChild(el);
   setTimeout(() => {
-    el.style.opacity = "0";
-    el.style.transition = "opacity 160ms";
-    setTimeout(() => el.remove(), 180);
-  }, kind === "bad" ? 6000 : 3200);
+    el.classList.add("leaving");
+    setTimeout(() => el.remove(), 200);
+  }, kind === "bad" ? 6000 : 3000);
 }
 
-async function copyText(text) {
+function failure(result, fallback) {
+  return ((result && result.errors) || []).join(" ") || (result && result.error) || fallback;
+}
+
+async function copy(text, message) {
   try {
     await navigator.clipboard.writeText(text);
-    return true;
   } catch {
-    // Clipboard permissions vary on file:// pages, so fall back to a
-    // selection the user can copy manually.
+    // file:// pages may not have clipboard permission.
     const area = document.createElement("textarea");
     area.value = text;
     document.body.appendChild(area);
     area.select();
-    const ok = document.execCommand("copy");
+    const copied = document.execCommand("copy");
     area.remove();
-    return ok;
+    if (!copied) return toast("Windows didn't allow access to the clipboard.", "bad");
   }
+  toast(message);
 }
 
-function diagnosticsText() {
-  const boot = state.boot || {};
-  return JSON.stringify(
-    {
-      version: boot.version,
-      elevated: boot.elevated,
-      driver: boot.driver,
-      driver_error: boot.driver_error,
-      game: boot.game,
-      capture: boot.capture,
-      summary: boot.summary,
-      state: boot.state,
-    },
-    null,
-    2
-  );
-}
-
-function confirmDialog(title, text, confirmLabel = "Confirm") {
+function ask(title, text, action, danger = false) {
+  const dialog = $("#confirm");
+  $("#confirm-title").textContent = title;
+  $("#confirm-text").textContent = text;
+  $("#confirm-yes").textContent = action;
+  $("#confirm-yes").className = `btn ${danger ? "btn-danger" : "btn-primary"}`;
+  dialog.returnValue = "";
+  dialog.showModal();
   return new Promise((resolve) => {
-    $("#modal-title").textContent = title;
-    $("#modal-text").textContent = text;
-    $("#modal-confirm").textContent = confirmLabel;
-    $("#modal").hidden = false;
-    const done = (value) => {
-      $("#modal").hidden = true;
-      $("#modal-confirm").onclick = null;
-      $("#modal-cancel").onclick = null;
-      resolve(value);
-    };
-    $("#modal-confirm").onclick = () => done(true);
-    $("#modal-cancel").onclick = () => done(false);
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), { once: true });
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Demo data                                                          */
-/* ------------------------------------------------------------------ */
+const blocklist = () => (state.boot.summary || {}).mode === "blocklist";
 
-const demo = (() => {
-  const regions = [
-    ["US-OH", "Ohio", "Columbus", 39.96, -83.0, 22, 4],
-    ["US-VA", "Virginia", "Ashburn", 39.04, -77.49, 28, 9],
-    ["US-NY", "New York", "New York", 40.71, -74.0, 31, 6],
-    ["CA-ON", "Ontario", "Toronto", 43.65, -79.38, 34, 3],
-    ["US-IL", "Illinois", "Chicago", 41.88, -87.63, 38, 5],
-    ["US-TX", "Texas", "Dallas", 32.78, -96.8, 53, 7],
-    ["US-GA", "Georgia", "Atlanta", 33.75, -84.39, 47, 4],
-    ["US-CA", "California", "Los Angeles", 34.05, -118.24, 68, 8],
-    ["GB-ENG", "England", "London", 51.51, -0.13, 91, 6],
-    ["DE-HE", "Hesse", "Frankfurt", 50.11, 8.68, 96, 5],
-    ["NL-NH", "North Holland", "Amsterdam", 52.37, 4.9, 99, 4],
-    ["AU-NSW", "New South Wales", "Sydney", -33.87, 151.21, 214, 3],
-  ];
-  const built = regions.map(([key, region, city, lat, lon, rtt, count], i) => ({
-    key,
-    region,
-    region_code: key.split("-")[1],
-    country: key.startsWith("US") ? "United States" : key.startsWith("CA") ? "Canada" : key.startsWith("GB") ? "United Kingdom" : key.startsWith("DE") ? "Germany" : key.startsWith("NL") ? "Netherlands" : "Australia",
-    country_code: key.split("-")[0],
-    cluster_count: 1,
-    server_count: count * 7,
-    bytes: (12 - i) * 48_000_000,
-    avg_rtt_ms: rtt,
-    lat,
-    lon,
-    observed: i < 8,
-    allowed: ["US-OH", "US-VA", "US-NY", "CA-ON"].includes(key),
-    label: region,
-  }));
-
-  const servers = [];
-  const demoProviders = [
-    { provider: "Google Cloud", asn: 396982 },
-    { provider: "Vultr", asn: 20473 },
-    { provider: "Microsoft Azure", asn: 8075 },
-    { provider: "Amazon Web Services", asn: 16509 },
-  ];
-  built.forEach((r, i) => {
-    const host = demoProviders[i % demoProviders.length];
-    for (let n = 0; n < 4; n += 1) {
-      servers.push({
-        cidr: `203.0.${113 + (i % 3)}.${(i * 11 + n * 7) % 250}`,
-        city: r.region === "Ohio" ? "Columbus" : r.region,
-        region: r.region,
-        region_code: r.region_code,
-        country: r.country,
-        country_code: r.country_code,
-        provider: host.provider,
-        asn: host.asn,
-        lat: r.lat,
-        lon: r.lon,
-        source: n === 0 ? "observed" : "seed",
-        confidence: n === 0 ? 0.9 : 0.4,
-        is_service: 0,
-        packets: n === 0 ? 18420 - i * 700 : 0,
-        bytes: n === 0 ? r.bytes : 0,
-        rtt_ms: n === 0 ? r.avg_rtt_ms : null,
-        last_seen: "2026-10-30T18:20:00+00:00",
-        region_key: r.key,
-        allowed: r.allowed,
-        verdict: r.allowed ? "Allowed by region" : "Not in allowlist",
-      });
-    }
-  });
-
-  const providersPayload = () => {
-    const groups = new Map();
-    for (const s of servers) {
-      const name = s.provider || "";
-      if (!name) continue;
-      const g = groups.get(name) || {
-        provider: name, asn: s.asn, servers: 0, regions: new Set(),
-        packets: 0, bytes: 0, rttWeighted: 0, rttWeight: 0,
-      };
-      g.servers += 1;
-      if (s.region_key) g.regions.add(s.region_key);
-      g.packets += s.packets;
-      g.bytes += s.bytes;
-      if (s.rtt_ms) {
-        const weight = Math.max(1, s.packets);
-        g.rttWeighted += s.rtt_ms * weight;
-        g.rttWeight += weight;
-      }
-      groups.set(name, g);
-    }
-    const out = [...groups.values()].map((g) => ({
-      provider: g.provider,
-      asn: g.asn,
-      servers: g.servers,
-      regions: g.regions.size,
-      packets: g.packets,
-      bytes: g.bytes,
-      avg_rtt_ms: g.rttWeight ? Math.round(g.rttWeighted / g.rttWeight) : null,
-      rule: policy.deny.providers.includes(g.provider)
-        ? "deny"
-        : policy.allow.providers.includes(g.provider) ? "allow" : "none",
-    }));
-    out.sort((a, b) => b.servers - a.servers || a.provider.localeCompare(b.provider));
-    return { providers: out, unknown: servers.filter((s) => !s.provider).length };
-  };
-
-  const matches = [
-    { city: "Ashburn", region: "Virginia", country: "United States", rtt_ms: 29, duration_s: 612, bytes: 18_400_000, allowed: 1, ended_at: "2026-10-30T18:02:00+00:00", remote_ip: "203.0.113.24", cidr: "203.0.113.0/24", provider: "Google Cloud", blocked: false },
-    { city: "Columbus", region: "Ohio", country: "United States", rtt_ms: 22, duration_s: 498, bytes: 14_200_000, allowed: 1, ended_at: "2026-10-30T17:44:00+00:00", remote_ip: "203.0.113.7", cidr: "203.0.113.0/24", provider: "Vultr", blocked: false },
-    { city: "New York", region: "New York", country: "United States", rtt_ms: 33, duration_s: 731, bytes: 21_800_000, allowed: 1, ended_at: "2026-10-30T17:22:00+00:00", remote_ip: "203.0.113.51", cidr: "203.0.113.0/24", provider: "Microsoft Azure", blocked: false },
-    { city: "Dallas", region: "Texas", country: "United States", rtt_ms: 54, duration_s: 0, bytes: 240_000, allowed: 0, ended_at: "2026-10-30T17:05:00+00:00", remote_ip: "198.51.100.19", cidr: "198.51.100.0/24", blocked: false },
-    { city: "Ashburn", region: "Virginia", country: "United States", rtt_ms: 28, duration_s: 655, bytes: 17_900_000, allowed: 1, ended_at: "2026-10-30T16:48:00+00:00", remote_ip: "203.0.113.28", cidr: "203.0.113.0/24", blocked: false },
-    { city: "Los Angeles", region: "California", country: "United States", rtt_ms: 71, duration_s: 0, bytes: 180_000, allowed: 0, ended_at: "2026-10-30T16:30:00+00:00", remote_ip: "198.51.100.72", cidr: "198.51.100.0/24", blocked: false },
-  ];
-
-  const policy = {
-    mode: "allowlist",
-    unknown: "allow",
-    allow: { regions: built.filter((r) => r.allowed).map((r) => r.key), clusters: [], countries: [], pins: [], providers: [], radius_km: 0 },
-    deny: { regions: [], clusters: [], countries: [], providers: [], cidrs: [] },
-    max_rtt_ms: 0,
-    soft_mode: { enabled: true, relax_after_s: 45 },
-  };
-
-  const config = {
-    filtering: true,
-    start_with_windows: false,
-    auto_geolocate: true,
-    show_seed_clusters: false,
-    wizard_done: !new URLSearchParams(location.search).has("wizard"),
-    minimize_to_tray: true,
-    streamer_mode: false,
-    check_updates: true,
-    theme: DEMO_PARAM
-      ? new URLSearchParams(location.search).get("theme") || "midnight"
-      : "midnight",
-  };
-
-  const demoLocation = { lat: 39.7684, lon: -86.1581, label: "Indianapolis, Indiana (39.77, -86.16)" };
-
-  const demoUpdateParams = new URLSearchParams(location.search);
-  const demoUpdateOffer = DEMO_PARAM && demoUpdateParams.has("update");
-  let demoUpdateState = {
-    checking: false,
-    manual: false,
-    checked: true,
-    available: demoUpdateOffer,
-    version: demoUpdateOffer ? "2.1.5" : "2.1.4",
-    size: demoUpdateOffer ? 28_400_000 : 0,
-    sha256: "",
-    url: "",
-    page: "",
-    downloading: false,
-    progress: 0,
-    downloaded: false,
-    installer: "",
-    installing: false,
-    error: "",
-  };
-  const demoUpdate = () => ({ ...demoUpdateState });
-
-  const current = {
-    remote_ip: "203.0.113.28",
-    port: 30012,
-    cidr: "203.0.113.0/24",
-    city: "Ashburn",
-    region: "Virginia",
-    region_key: "US-VA",
-    country: "United States",
-    duration_s: 254,
-    bytes: 9_240_000,
-    rtt_ms: 28,
-    provider: "Microsoft Azure",
-    asn: 8075,
-    allowed: true,
-    reason: "Allowed by region",
-    rule_kind: "region",
-  };
-
-  const stateObj = {
-    filtering: true,
-    soft_active: false,
-    soft_reason: "",
-    searching_s: null,
-    allowed_packets: 148_233,
-    denied_packets: 1_284,
-    match_count: 6,
-    cancelled_total: 0,
-    last_cancelled: null,
-    blocked_run: LOOP_PARAM ? 3 : 0,
-    blocked_limit: 3,
-    blocked_since: 0,
-    blocked_info: LOOP_PARAM
-      ? { cidr: "198.51.100.0/24", city: "Los Angeles", region: "California", region_key: "US-CA", at: 0 }
-      : null,
-    current,
-    recent: [
-      { ip: "198.51.100.19", port: 30012, reason: "Not in allowlist", at: "2026-10-30T17:05:12+00:00" },
-      { ip: "203.0.113.28", port: 44998, reason: "Unclassified endpoint blocked", at: "2026-10-30T16:58:03+00:00" },
-    ],
-  };
-
-  function policyText() {
-    const list = (v) => (v.length ? `[${v.map((x) => `"${x}"`).join(", ")}]` : "[]");
-    return `# COD Ping King policy
-# Preview only. The desktop app writes this file to your profile.
-
-mode: ${policy.mode}
-unknown: ${policy.unknown}
-home:
-  lat: 39.7684
-  lon: -86.1581
-allow:
-  regions: ${list(policy.allow.regions)}
-  clusters: []
-  countries: []
-  radius_km: ${policy.allow.radius_km}
-  pins: []
-  providers: ${list(policy.allow.providers)}
-deny:
-  regions: []
-  clusters: []
-  countries: []
-  cidrs: []
-  providers: ${list(policy.deny.providers)}
-max_rtt_ms: 0
-soft_mode:
-  enabled: ${policy.soft_mode.enabled}
-  relax_after_s: ${policy.soft_mode.relax_after_s}
-`;
-  }
-
-  function summary() {
-    const allowedClusters = built.filter((r) => r.allowed).length;
-    return {
-      mode: policy.mode,
-      unknown: policy.unknown,
-      clusters: built.length,
-      allowed_clusters: allowedClusters,
-      radius_keys: 0,
-      max_rtt_ms: policy.max_rtt_ms,
-      empty_allowlist: policy.allow.regions.length === 0,
-      allow: policy.allow,
-      deny: policy.deny,
-      soft: policy.soft_mode,
-    };
-  }
-
-  function regionsPayload() {
-    return built.map((r) => ({ ...r, allowed: policy.allow.regions.includes(r.key) }));
-  }
-
-  function matchesPayload() {
-    return config.streamer_mode
-      ? matches.map((m) => ({ ...m, remote_ip: "Hidden", cidr: "Hidden range" }))
-      : matches;
-  }
-
-  function statePayload() {
-    if (!config.streamer_mode) return stateObj;
-    return {
-      ...stateObj,
-      current: stateObj.current
-        ? { ...stateObj.current, remote_ip: "Hidden", cidr: "Hidden range" }
-        : null,
-    };
-  }
-
-  const demoApi = {
-    bootstrap() {
-      return {
-        version: "2.1.4",
-        elevated: true,
-        driver: true,
-        driver_error: "",
-        game: {
-          pid: 12844,
-          name: "cod.exe",
-          exe: "C:\\Games\\Call of Duty\\cod.exe",
-          match: "exact name",
-        },
-        config,
-        policy_text: config.streamer_mode ? "" : policyText(),
-        streamer: Boolean(config.streamer_mode),
-        policy_error: "",
-        policy_home: config.streamer_mode
-          ? { lat: null, lon: null, label: "Hidden by streamer mode", hidden: true }
-          : { ...demoLocation },
-        capture: { available: false, running: false, status: "preview", error: "", pid: 12844, ports: [3074, 30012, 44998], watched: [3074, 30012, 44998], packets: 0, packets_per_second: 0 },
-        firewall: { available: true, active: true, rules: 24, ranges: 4180, applying: false, error: "", last_ms: 40, reports_drops: true },
-        summary: summary(),
-        catalog_update: { running: false, message: "", report: [], finished_at: 0 },
-        update: demoUpdate(),
-        state: statePayload(),
-        matches: matchesPayload(),
-        stats: { ranges: 6442, observed_ranges: 214, bytes: 2_940_000_000 },
-        regions: regionsPayload(),
-        clusters: built.map((r) => ({
-          key: r.key,
-          label: r.region,
-          city: r.region,
-          region: r.region,
-          region_code: r.region_code,
-          region_key: r.key,
-          country: r.country,
-          country_code: r.country_code,
-          lat: r.lat,
-          lon: r.lon,
-          cidrs: [`203.0.113.${(r.server_count % 250) + 1}`],
-          server_count: r.server_count,
-          packets: r.observed ? r.server_count * 120 : 0,
-          bytes: r.bytes,
-          avg_rtt_ms: r.avg_rtt_ms,
-          observed: r.observed,
-          confidence: r.observed ? 0.9 : 0.4,
-          last_seen: "2026-10-30T18:20:00+00:00",
-          allowed: r.allowed,
-        })),
-        servers: config.streamer_mode
-          ? servers.map((s) => ({ ...s, cidr: "Hidden range" }))
-          : servers,
-        providers: providersPayload(),
-        paths: config.streamer_mode
-          ? { policy: "%APPDATA%\\cod-ping-king\\policy.yaml", catalog: "%LOCALAPPDATA%\\cod-ping-king\\catalog.db", log: "" }
-          : { policy: "%APPDATA%\\cod-ping-king\\policy.yaml", catalog: "%LOCALAPPDATA%\\cod-ping-king\\catalog.db", log: "" },
-      };
-    },
-    poll() {
-      return {
-        state: statePayload(),
-        game: { pid: 12844, name: "cod.exe", exe: "", match: "exact name" },
-        capture: { available: true, running: true, status: "capturing", error: "", pid: 12844, ports: [3074, 30012, 44998], watched: [3074, 30012, 44998], packets: 184320, packets_per_second: 62.4 },
-        elevated: true,
-        driver: true,
-        driver_error: "",
-        summary: summary(),
-        catalog_update: { running: false, message: "", report: [], finished_at: 0 },
-        update: demoUpdate(),
-        matches: matchesPayload(),
-        regions: regionsPayload(),
-      };
-    },
-    get_regions: () => regionsPayload(),
-    get_clusters: () => demoApi.bootstrap().clusters,
-    get_servers(query = "") {
-      const q = query.toLowerCase();
-      // The wizard can change the allowlist after the demo rows were built.
-      const current = new Map(built.map((r) => [r.key, r.allowed]));
-      const list = servers.map((s) => {
-        const on = current.has(s.region_key) ? current.get(s.region_key) : s.allowed;
-        const row = { ...s, allowed: on, verdict: on ? "Allowed by region" : "Not in allowlist" };
-        if (config.streamer_mode) row.cidr = "Hidden range";
-        return row;
-      });
-      return list.filter((s) => !q || `${s.cidr} ${s.city} ${s.region} ${s.country}`.toLowerCase().includes(q));
-    },
-    get_policy: () => ({ text: policyText(), summary: summary(), error: "" }),
-    validate_policy: () => ({ ok: true, errors: [], warnings: [] }),
-    save_policy: () => ({ ok: true, errors: [], warnings: [] }),
-    set_regions(keys, enabled) {
-      const set = new Set(policy.allow.regions);
-      keys.forEach((k) => (enabled ? set.add(k) : set.delete(k)));
-      policy.allow.regions = Array.from(set);
-      return { ok: true, errors: [], warnings: [] };
-    },
-    set_radius(km) {
-      policy.allow.radius_km = Number(km) || 0;
-      return { ok: true, errors: [], warnings: [] };
-    },
-    set_home() {
-      demoLocation.lat = 39.7684;
-      demoLocation.lon = -86.1581;
-      demoLocation.label = "Indianapolis, Indiana (39.77, -86.16)";
-      return { ok: true, home: { lat: 39.7684, lon: -86.1581, city: "Indianapolis", region: "Indiana", country: "United States" } };
-    },
-    detect_home() { return demoApi.set_home(); },
-    clear_home() {
-      demoLocation.lat = null;
-      demoLocation.lon = null;
-      demoLocation.label = "Not set";
-      policy.allow.radius_km = 0;
-      return { ok: true };
-    },
-    apply_recommended() {
-      policy.allow.regions = built.filter((r) => r.avg_rtt_ms <= 40).map((r) => r.key);
-      for (const r of built) r.allowed = policy.allow.regions.includes(r.key);
-      config.wizard_done = true;
-      return { ok: true, errors: [], warnings: [] };
-    },
-    set_setting(key, value) { config[key] = value; return { ok: true, config }; },
-    set_theme(name) { config.theme = name; return { ok: true, config }; },
-    export_discovered: () => ({ ok: true, path: "%USERPROFILE%\\Documents\\cod-ping-king-discovered.json", count: 0 }),
-    set_soft_mode(enabled, seconds) { policy.soft_mode.enabled = enabled; policy.soft_mode.relax_after_s = seconds; return { ok: true }; },
-    set_unknown(mode) { policy.unknown = mode; return { ok: true }; },
-    set_provider_rule(provider, rule) {
-      policy.allow.providers = policy.allow.providers.filter((p) => p !== provider);
-      policy.deny.providers = policy.deny.providers.filter((p) => p !== provider);
-      if (rule === "allow") policy.allow.providers.push(provider);
-      if (rule === "deny") policy.deny.providers.push(provider);
-      return { ok: true };
-    },
-    set_filtering(on) { stateObj.filtering = on; config.filtering = on; return { ok: true, config }; },
-    check_updates() {
-      demoUpdateState = { ...demoUpdateState, checking: true, manual: true, checked: false, error: "", available: false };
-      window.setTimeout(() => {
-        demoUpdateState = {
-          ...demoUpdateState,
-          checking: false,
-          checked: true,
-          available: demoUpdateOffer,
-          version: demoUpdateOffer ? "2.1.5" : "2.1.4",
-        };
-      }, 700);
-      return { ok: true };
-    },
-    download_update() {
-      if (!demoUpdateState.available) return { ok: false, error: "No update is available." };
-      demoUpdateState = { ...demoUpdateState, downloading: true, progress: 0, downloaded: false };
-      const timer = window.setInterval(() => {
-        const next = Math.min(100, demoUpdateState.progress + 18);
-        demoUpdateState = { ...demoUpdateState, progress: next };
-        if (next >= 100) {
-          window.clearInterval(timer);
-          demoUpdateState = {
-            ...demoUpdateState,
-            downloading: false,
-            downloaded: true,
-            installer: "%LOCALAPPDATA%\\cod-ping-king\\updates\\COD-Ping-King-2.1.4.exe",
-          };
-        }
-      }, 240);
-      return { ok: true };
-    },
-    install_update() {
-      demoUpdateState = { ...demoUpdateState, installing: true };
-      return { ok: true };
-    },
-    restart_capture() { return { ok: true }; },
-    set_region_blocked(key, blocked) {
-      const deny = new Set(policy.deny.regions);
-      if (blocked) { deny.add(key); policy.allow.regions = policy.allow.regions.filter((k) => k !== key); }
-      else deny.delete(key);
-      policy.deny.regions = Array.from(deny);
-      return { ok: true };
-    },
-    set_regions_blocked(keys, blocked) {
-      const deny = new Set(policy.deny.regions);
-      for (const key of keys) {
-        if (blocked) {
-          deny.add(key);
-          policy.allow.regions = policy.allow.regions.filter((k) => k !== key);
-        } else {
-          deny.delete(key);
-        }
-      }
-      policy.deny.regions = Array.from(deny);
-      return { ok: true };
-    },
-    clear_blocked_regions() { policy.deny.regions = []; return { ok: true }; },
-    block_server(ip, blocked = true) {
-      const cidr = ip.split(".").slice(0, 3).join(".") + ".0/24";
-      const set = new Set(policy.deny.cidrs);
-      blocked ? set.add(cidr) : set.delete(cidr);
-      policy.deny.cidrs = Array.from(set);
-      matches.forEach((m) => { if (m.remote_ip === ip) m.blocked = Boolean(blocked); });
-      return { ok: true, cidr };
-    },
-    export_csv() { return { ok: true, path: "%APPDATA%\\cod-ping-king\\server-catalog.csv" }; },
-  read_log() { return { ok: true, text: "2026-11-01 12:00:00 capture open: udp and (udp.SrcPort == 30012)", path: "%LOCALAPPDATA%\\cod-ping-king\\app.log" }; },
-    export_diagnostics() { return { ok: true, path: "%USERPROFILE%\\Documents\\cod-ping-king-diagnostics.txt" }; },
-    export_policy() { return { ok: true, path: "%USERPROFILE%\\Documents\\cod-ping-king-policy.yaml" }; },
-    reset_catalog() { return { ok: true }; },
-    update_catalog() { return { ok: true }; },
-    open_folder() { return { ok: true }; },
-    relaunch_admin() { return { ok: false, error: "Preview mode" }; },
-    quit() { return { ok: true }; },
-  };
-
-  return { demoApi };
-})();
-
-const demoApi = demo.demoApi;
-
-/* ------------------------------------------------------------------ */
-/* Rendering                                                          */
-/* ------------------------------------------------------------------ */
+/* ---------- frame ---------- */
 
 function nav(screen) {
   state.screen = screen;
-  $$(".nav-item").forEach((el) => el.classList.toggle("is-active", el.dataset.screen === screen));
+  $$(".nav-item").forEach((el) => {
+    el.classList.toggle("is-active", el.dataset.screen === screen);
+    el.toggleAttribute("aria-current", el.dataset.screen === screen);
+  });
   $$(".screen").forEach((el) => el.classList.toggle("is-active", el.id === `screen-${screen}`));
-  const [title, sub] = SCREEN_META[screen];
-  $("#screen-title").textContent = title;
-  $("#screen-sub").textContent = sub;
-  if (screen === "regions") renderMap();
-  if (screen === "servers") renderServers();
-  if (screen === "rules") loadPolicyEditor();
-  if (screen === "diagnostics") renderSettings();
+  $$(".topbar-actions").forEach((el) => { el.hidden = el.dataset.for !== screen; });
+  [$("#screen-title").textContent, $("#screen-sub").textContent] = SCREENS[screen];
+  if (state.boot) refresh();
 }
 
-function setStatus(dotClass, title, sub) {
-  $("#rail-dot").className = `dot ${dotClass}`;
-  $("#rail-status-text").textContent = title;
-  $("#rail-status-sub").textContent = sub;
+function render() {
+  renderFrame();
+  RENDER[state.screen]();
 }
 
-function renderChrome(boot) {
-  const s = boot.state;
-  const capture = boot.capture || {};
-  $("#rail-version").textContent = `v${boot.version}`;
-  $("#filter-toggle").textContent = s.filtering ? "Pause filtering" : "Resume filtering";
-  $("#rail-pause").textContent = s.filtering ? "Pause" : "Resume";
+function renderFrame() {
+  const { state: live, game, firewall = {}, update = {} } = state.boot;
+  let status = ["ok", "Filtering on", game ? "Game running" : "Game not running"];
+  if (!state.boot.elevated) status = ["warn", "Not filtering", "Needs administrator"];
+  else if (captureError()) status = ["warn", "Not filtering", "Can't see game traffic"];
+  else if (!live.filtering) status = ["warn", "Filtering off", "All servers allowed"];
+  else if (firewall.error) status = ["warn", "Blocking failed", "Trying again"];
+  else if (live.soft_active) status = ["warn", "Filtering on", "Unknown servers let in"];
+  $("#power-dot").className = `dot ${status[0]}`;
+  setText("#power-title", status[1]);
+  setText("#power-sub", status[2]);
+  $("#power-switch").checked = Boolean(live.filtering);
+  $("#rules-badge").hidden = !state.boot.policy_error;
 
-  const game = boot.game;
-  const pill = $("#game-pill");
-  pill.classList.toggle("ok", Boolean(game));
-  $("#game-pill-text").textContent = game ? `${game.name} running` : "Game not detected";
+  const offer = $("#rail-update");
+  offer.hidden = !update.available;
+  offer.disabled = Boolean(update.downloading || update.installing);
+  setText("#rail-update", update.installing ? "Installing update"
+    : update.downloading ? `Downloading ${update.progress || 0}%`
+      : `Update to ${update.version}`);
+  renderNotices();
+}
 
-  const driverError = boot.driver_error || (!boot.driver ? "Traffic capture is unavailable. Reinstall the app." : "");
+function captureError() {
+  const { elevated, driver, driver_error: error } = state.boot;
+  if (!elevated) return "";
+  return error || (driver ? "" : "Reinstall the app to repair it.");
+}
+
+function renderNotices() {
+  const { boot } = state;
+  const live = boot.state;
+  const notices = [];
+  const add = (title, text, buttons = [], tone = "") => notices.push(
+    `<div class="notice ${tone}"><p><strong>${esc(title)}</strong>${esc(text)}</p><div class="buttons">${buttons
+      .map(([action, label]) => `<button class="btn btn-small" data-notice="${action}">${esc(label)}</button>`).join("")}</div></div>`
+  );
 
   if (!boot.elevated) {
-    setStatus("warn", "Administrator required", "Catalog only, no blocking");
-  } else if (driverError) {
-    setStatus("warn", "Capture error", "Filtering unavailable");
-  } else if (!s.filtering) {
-    setStatus("warn", "Filtering paused", "All servers reachable");
-  } else if ((boot.firewall || {}).error) {
-    setStatus("warn", "Blocking failed", "Trying again, see Diagnostics");
-  } else if (game) {
-    setStatus("ok", "Filtering on", capture.status === "waiting for game to settle" ? "Waiting for the game to settle" : "Game detected");
+    add("The app needs administrator rights to block servers.", "", [["elevate", "Restart as administrator"]]);
+  }
+  if (captureError()) {
+    add("The app can't see game traffic, so nothing is blocked.", captureError(), [["retry", "Try again"]]);
+  }
+  if (boot.policy_error) {
+    add("Your last rules edit was not applied.", boot.policy_error, [["rules", "Open Rules"]]);
+  }
+
+  const info = live.blocked_info;
+  const stuck = live.blocked_run >= (live.blocked_limit || 3);
+  if (!stuck) state.dismissed.loop = false;
+  if (live.filtering && stuck && info && !state.dismissed.loop) {
+    const where = info.city || "an unknown place";
+    add("No allowed server found.", `${live.blocked_run} servers were blocked in ten minutes, the last one in ${where}.`, [
+      ...(info.region_key ? [["loop-allow", `Allow ${info.region || "this region"}`]] : []),
+      ["loop-pause", "Turn filtering off"],
+      ["loop-dismiss", "Dismiss"],
+    ]);
+  }
+
+  const cancelled = live.last_cancelled;
+  if (cancelled && cancelled.at !== state.dismissed.cancel && Date.now() / 1000 - cancelled.at < 600) {
+    add("Match blocked.", `${cancelled.city || "The server"} is not allowed by your rules${cancelled.duration_s ? `, so you were cut off after ${duration(cancelled.duration_s)}` : ""}.`,
+      [["cancel-dismiss", "Dismiss"]]);
+  }
+  if (!boot.config.wizard_done && !CLEAN) {
+    add("Nothing is blocked yet.", "Choose the regions you want to play in.", [["setup", "Set up"]], "info");
+  }
+  if (state.demo && !CLEAN) add("Preview.", "You are looking at sample data.", [], "info");
+  setHTML("#notices", notices.slice(0, 2).join(""));
+}
+
+const NOTICE_ACTIONS = {
+  async elevate() {
+    const result = await call("relaunch_admin");
+    if (!result.ok) toast(failure(result, "Windows did not grant administrator rights."), "bad");
+  },
+  async retry() {
+    const result = await call("restart_capture");
+    if (result.ok === false) toast(failure(result, "Still no access to game traffic."), "bad");
+    refresh();
+  },
+  rules: () => nav("rules"),
+  "loop-allow": () => {
+    state.dismissed.loop = true;
+    const info = state.boot.state.blocked_info;
+    mutate(call("set_region_blocked", info.region_key, false), `${info.region || "Region"} allowed`);
+  },
+  "loop-pause": () => {
+    state.dismissed.loop = true;
+    setFiltering(false);
+  },
+  "loop-dismiss": () => {
+    state.dismissed.loop = true;
+    renderNotices();
+  },
+  "cancel-dismiss": () => {
+    state.dismissed.cancel = state.boot.state.last_cancelled.at;
+    renderNotices();
+  },
+  setup: () => openWizard(1),
+};
+
+/* ---------- dashboard ---------- */
+
+function renderDashboard() {
+  const { boot } = state;
+  const { current } = boot.state;
+
+  $("#hero-foot").hidden = !current;
+  $("#hero-ping-box").hidden = !(current && current.rtt_ms);
+  if (current) {
+    $("#hero-tag").className = `tag ${current.allowed ? "ok" : "bad"}`;
+    setText("#hero-tag", current.allowed ? "Connected" : "Blocked");
+    setText("#hero-why", reason(current.reason));
+    setText("#hero-city", current.city || "Unknown location");
+    setText("#hero-place", place(current.region, current.country) || "Looking up where this server is");
+    setText("#hero-ping", Math.round(current.rtt_ms || 0));
+    $("#hero-ping-box").className = `hero-ping ${pingClass(current.rtt_ms)}`;
+    setText("#hero-time", duration(current.duration_s));
+    setText("#hero-host", current.provider || "Unknown");
+    setText("#hero-ip", current.remote_ip);
+    const button = $("#hero-action");
+    button.hidden = !current.region_key;
+    button.className = `btn ${current.allowed ? "btn-danger" : "btn-primary"}`;
+    setText("#hero-action", `${current.allowed ? "Block" : "Allow"} ${current.region || "this region"}`);
   } else {
-    setStatus("ok", "Filtering on", "Waiting for game");
+    const denied = (boot.state.recent || []).find((entry) => entry.denied);
+    const fresh = denied && Date.now() - Date.parse(denied.at) < 300_000;
+    $("#hero-tag").className = "tag";
+    setText("#hero-tag", boot.game ? "Ready" : "Game closed");
+    setText("#hero-why", fresh ? `Just blocked a server: ${reason(denied.reason)}` : "");
+    setText("#hero-city", boot.game ? "No match yet" : "Call of Duty is not running");
+    setText("#hero-place", boot.game ? "Your server shows up here when a match starts." : "Start the game and this screen fills in by itself.");
   }
 
-  $("#admin-banner").hidden = Boolean(boot.elevated);
-  $("#driver-banner").hidden = !boot.elevated || !driverError;
-  $("#driver-banner-text").textContent = driverError;
-  $("#driver-retry").hidden = !driverError;
-  $("#setup-banner").hidden = !(boot.config && !boot.config.wizard_done) || CLEAN_PARAM;
-  $("#policy-banner").hidden = !boot.policy_error;
-  $("#policy-banner-text").textContent = boot.policy_error || "";
-  $("#rules-badge").hidden = !boot.policy_error;
+  const blocking = blocklist();
+  setText("#yours-title", blocking ? "Blocked regions" : "Your regions");
+  const listed = (boot.regions || [])
+    .filter((region) => (blocking ? region.blocked : region.allowed))
+    .sort((a, b) => (a.avg_rtt_ms || 999) - (b.avg_rtt_ms || 999));
+  const shown = listed.length > 6 ? listed.slice(0, 5) : listed;
+  setHTML("#yours", shown.map((region) => `<div><span>${esc(region.label)}</span>${ping(region.avg_rtt_ms)}</div>`).join("")
+    + (listed.length > shown.length ? `<div class="muted"><span>${listed.length - shown.length} more</span></div>` : "")
+    || `<p class="muted">${blocking ? "No region is blocked, so matches can be anywhere." : "None allowed, so no match can start. Add at least one region."}</p>`);
 
-  const cancelled = s.last_cancelled;
-  const fresh = cancelled && Date.now() / 1000 - Number(cancelled.at || 0) < 600;
-  const showCancel = Boolean(cancelled) && fresh && !state.cancelDismissed;
-  $("#cancel-banner").hidden = !showCancel;
-  if (showCancel) {
-    const where = cancelled.city || "that server";
-    const howLong = cancelled.duration_s ? ` after ${fmtDuration(cancelled.duration_s)}` : "";
-    $("#cancel-banner-text").textContent =
-      `Left ${where}${howLong} because it is outside your regions. The game may drop you back to the menu.`;
-  }
-
-  const run = Number(s.blocked_run || 0);
-  const limit = Number(s.blocked_limit || 3);
-  const info = s.blocked_info || null;
-  if (run < limit && state.loopDismissed) state.loopDismissed = false;
-  const showLoop = Boolean(s.filtering) && run >= limit && info && !state.loopDismissed;
-  $("#loop-banner").hidden = !showLoop;
-  if (showLoop) {
-    const where = info.city || "that server";
-    $("#loop-banner-text").textContent =
-      `The game tried ${where} ${run} times in the last ten minutes and each match was blocked. Allow it or pause filtering instead of retrying.`;
-    $("#loop-allow").textContent = info.region ? `Allow ${info.region}` : "Allow this region";
-    state.loopRegionKey = info.region_key || "";
-  }
-  renderUpdateBanner(boot);
-}
-
-function blockingText(firewall, st) {
-  if (firewall.error) return `Failed: ${firewall.error}`;
-  if (!st.filtering) return "Paused";
-  if (!firewall.active) return firewall.available ? "Waiting for the game" : "Unavailable";
-  return `${(firewall.ranges || 0).toLocaleString()} ranges`;
-}
-
-function renderUpdateBanner(boot) {
-  const u = boot.update || {};
-  const show = Boolean(u.available) && !state.updateDismissed;
-  $("#update-banner").hidden = !show;
-  if (!show) return;
-  const install = $("#update-install");
-  const later = $("#update-later");
-  let text = `Version ${u.version} is available. You are on ${boot.version}.`;
-  let label = "Install now";
-  let disabled = false;
-  if (u.installing) {
-    text = "Installing now. The app will close and reopen when it finishes.";
-    label = "Installing...";
-    disabled = true;
-  } else if (u.downloaded) {
-    text = `Version ${u.version} is downloaded and ready.`;
-    label = "Install and restart";
-  } else if (u.downloading) {
-    text = `Downloading version ${u.version}: ${u.progress || 0}%.`;
-    label = `${u.progress || 0}%`;
-    disabled = true;
-  }
-  $("#update-banner-title").textContent = u.downloaded ? "Update ready." : "Update available.";
-  $("#update-banner-text").textContent = text;
-  install.textContent = label;
-  install.disabled = disabled;
-  later.hidden = Boolean(u.downloading || u.installing);
-}
-
-function renderDashboard(boot) {
-  const s = boot.state;
-  const current = s.current;
-
-  $("#stat-filtering").textContent = s.filtering ? "On" : "Off";
-  $("#stat-filtering-sub").textContent = boot.elevated
-    ? "Blocking out-of-policy servers"
-    : "Administrator access required";
-
-  const game = boot.game;
-  const latestDenied = (s.recent || []).find((r) => r.denied === true);
-  const deniedFresh =
-    latestDenied && Date.now() - Date.parse(latestDenied.at || "") < 300_000;
-  $("#stat-server").textContent = current
-    ? (current.city || "Unclassified")
-    : game
-      ? "Not in a match"
-      : "Game not running";
-  $("#stat-server-sub").textContent = current
-    ? `${current.region || current.country || "Unknown location"}${current.provider ? ` - ${current.provider}` : ""}${current.allowed ? "" : " (outside policy)"}`
-    : deniedFresh
-      ? `Blocked ${latestDenied.ip} (${latestDenied.reason})`
-      : game
-        ? "Waiting for the next match"
-        : "Start Call of Duty to begin";
-
-  const shownRtt = current ? current.rtt_ms : null;
-  $("#stat-rtt").textContent = fmtPing(shownRtt);
-  $("#stat-rtt-sub").textContent = "Approximate, from reply timing";
-  $("#stat-denied").textContent = s.allowed_packets.toLocaleString();
-  $("#stat-denied-sub").textContent = `${s.denied_packets.toLocaleString()} outside policy`;
-
-  $("#session-tag").textContent = current ? (current.allowed ? "Connected" : "Outside policy") : "Idle";
-  $("#session-tag").className = `tag ${current ? (current.allowed ? "ok" : "bad") : ""}`;
-  $("#session-city").textContent = current ? (current.city || "Unclassified server") : "No active match";
-  $("#session-region").textContent = current
-    ? `${current.region || current.country || "Unknown location"} - ${current.cidr}`
-    : "Start Call of Duty and enter a lobby or match.";
-  $("#session-provider").textContent = current && current.provider
-    ? `${current.provider}${current.asn ? ` - AS${current.asn}` : ""}`
-    : "";
-  const ruleLabels = {
-    region: "Allowed by region",
-    pin: "Allowed by pin",
-    provider: "Provider blocked",
-    allowlist: "Not in allowlist",
-    deny: "Blocked by rule",
-    unknown: "Unclassified",
-    grace: "Settling in",
-    platform: "Platform traffic",
-    soft: "Search guard",
-  };
-  const ruleChip = $("#session-rule");
-  const ruleText = current ? ruleLabels[current.rule_kind] || "" : "";
-  ruleChip.hidden = !ruleText;
-  ruleChip.textContent = ruleText;
-  ruleChip.className = `tag ${current && current.allowed ? "ok" : "bad"}`;
-  $("#session-duration").textContent = current ? fmtDuration(current.duration_s) : "--";
-  $("#session-rtt").textContent = current ? fmtPing(shownRtt) : "--";
-  $("#session-ip").textContent = current ? `${current.remote_ip}:${current.port}` : "--";
-  $("#session-reason").textContent =
-    current && current.reason && current.reason !== ruleText ? current.reason : "";
-  $("#session-note").textContent = current
-    ? "Traffic is matched live against your rules."
-    : game
-      ? "Waiting for the game to join a match."
-      : "The game is not running.";
-
-  state.currentRegionKey = current ? current.region_key : null;
-  $("#allow-region-btn").disabled = !current || !current.region_key || current.allowed;
-  $("#deny-region-btn").disabled = !current || !current.region_key || !current.allowed;
-
-  const blocklist = (boot.summary || {}).mode === "blocklist";
-  $("#allowlist-title").textContent = blocklist ? "Blocked regions" : "Your allowlist";
-  $("#allowlist-sub").textContent = blocklist
-    ? "Every region is allowed unless you block it."
-    : "Regions that may host your matches.";
-
-  const allowed = (boot.regions || []).filter((r) => r.allowed);
-  const box = $("#allowlist-summary");
-  if (blocklist) {
-    const blocked = (boot.regions || []).filter((r) => r.blocked);
-    box.innerHTML = blocked.length
-      ? blocked.slice(0, 5).map((r) => `<div class="allow-row"><span class="name">${esc(r.label || r.region)}</span><span class="meta">blocked</span></div>`).join("")
-        + (blocked.length > 5 ? `<div class="allow-row"><span class="name">+ ${blocked.length - 5} more regions</span></div>` : "")
-      : '<p class="allow-empty">Nothing is blocked. Add regions on the Regions screen or switch to an allowlist.</p>';
-  } else if (!allowed.length) {
-    box.innerHTML = '<p class="allow-empty">Nothing is allowed yet. Pick regions or use the recommended set.</p>';
-  } else {
-    box.innerHTML = allowed
-      .sort((a, b) => (a.avg_rtt_ms ?? 999) - (b.avg_rtt_ms ?? 999))
-      .slice(0, 5)
-      .map((r) => `<div class="allow-row"><span class="name">${esc(r.label || r.region)}</span><span class="meta">${r.avg_rtt_ms ? `${r.avg_rtt_ms} ms` : "no ping yet"}</span></div>`)
-      .join("") + (allowed.length > 5 ? `<div class="allow-row"><span class="name">+ ${allowed.length - 5} more regions</span></div>` : "");
-  }
-
-  const tbody = $("#matches-table tbody");
   const matches = boot.matches || [];
-  const canBlock = !(boot.config || {}).streamer_mode;
-  tbody.innerHTML = matches.map((m) => `
-    <tr>
-      <td><div class="mono">${esc(m.remote_ip)}</div><div class="hint">${esc(m.cidr)}</div></td>
-      <td>${esc(m.city || "Unclassified")}<div class="hint">${esc(m.region || m.country || "")}${m.provider ? ` - ${esc(m.provider)}` : ""}</div></td>
-      <td class="num">${fmtPing(m.rtt_ms)}</td>
-      <td class="num">${fmtDuration(m.duration_s)}</td>
-      <td class="num">${fmtBytes(m.bytes)}</td>
-      <td><span class="verdict ${m.allowed ? "" : "blocked"}"><i></i>${m.allowed ? "Allowed" : "Blocked"}</span><div class="hint">${esc(m.reason || "")}</div></td>
-      <td class="num">${canBlock ? `<button class="btn btn-small match-block" data-ip="${esc(m.remote_ip)}" data-blocked="${m.blocked ? "1" : "0"}">${m.blocked ? "Unblock" : "Block"}</button>` : ""}</td>
-    </tr>`).join("");
+  const canBlock = !boot.config.streamer_mode;
+  setHTML("#matches-table tbody", matches.map((match) => `<tr>
+    <td><strong>${esc(match.city || "Unknown location")}</strong><span class="sub">${esc(place(match.region, match.country))}</span></td>
+    <td>${esc(match.provider || "Unknown")}<span class="sub mono">${esc(match.remote_ip)}</span></td>
+    <td class="num">${ping(match.rtt_ms)}</td>
+    <td class="num">${duration(match.duration_s)}</td>
+    <td>${when(match.ended_at)}</td>
+    <td><span class="result ${match.allowed ? "good" : "poor"}">${match.allowed ? "Played" : "Blocked"}</span><span class="sub">${esc(reason(match.reason))}</span></td>
+    ${canBlock ? `<td><button class="btn btn-small" data-ip="${esc(match.remote_ip)}" data-blocked="${match.blocked ? 1 : ""}" title="${match.blocked ? "Allow this server again" : "Never play on this server again"}">${match.blocked ? "Unblock" : "Block"}</button></td>` : "<td></td>"}
+  </tr>`).join(""));
+  $("#matches-table").hidden = !matches.length;
   $("#matches-empty").hidden = matches.length > 0;
-  $("#matches-table").hidden = matches.length === 0;
 }
 
-const MAP_W = 1000;
-const MAP_H = 500;
-const VIEW_W = 760;
-const VIEW_H = 420;
+/* ---------- map ---------- */
 
-function mercatorY(lat) {
-  const clamped = Math.max(-85, Math.min(85, lat));
-  const rad = (clamped * Math.PI) / 180;
-  return (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * MAP_H;
+// The land outline in world.js is a Mercator projection at half height.
+const WORLD = 1000;
+const TOP = 30;
+const BOTTOM = 735;
+
+const mapX = (lon) => ((lon + 180) / 360) * WORLD;
+const mapLon = (x) => (x / WORLD) * 360 - 180;
+function mapY(lat) {
+  const rad = (Math.max(-85, Math.min(85, lat)) * Math.PI) / 180;
+  return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * WORLD;
+}
+const mapLat = (y) => (Math.atan(Math.sinh(Math.PI - (2 * Math.PI * y) / WORLD)) * 180) / Math.PI;
+
+const map = { width: 0, height: 0, frame: 0 };
+
+function homeOf(boot) {
+  const home = boot.policy_home || {};
+  return typeof home.lat === "number" ? home : null;
 }
 
-function inverseMercatorY(y) {
-  const n = Math.PI - (2 * Math.PI * y) / MAP_H;
-  return (Math.atan(Math.sinh(n)) * 180) / Math.PI;
+function homeName() {
+  const home = state.boot.policy_home || {};
+  // The label ends in coordinates, which only help when there is no place name.
+  return home.hidden ? "Hidden" : homeOf(state.boot) ? home.label.replace(/ \(.*\)$/, "") : "Not set";
 }
 
-function mapView() {
-  if (!state.mapView) {
-    const home = state.boot && (state.boot.policy_home || demoHome(state.boot));
-    state.mapView = home && typeof home.lat === "number"
-      ? { span: 130, lat: home.lat, lon: home.lon }
-      : { span: 360, lat: 0, lon: 0 };
-  }
-  return clampView(state.mapView);
+function homeView() {
+  const home = homeOf(state.boot);
+  return home ? { x: mapX(home.lon), y: mapY(home.lat), scale: (map.width / WORLD) * 5 } : { x: 500, y: 380, scale: 0 };
 }
 
 function clampView(view) {
-  view.span = Math.max(40, Math.min(360, view.span));
-  if (view.span >= 360) {
-    view.span = 360;
-    view.lon = 0;
-    view.lat = 0;
-    return view;
-  }
-  const k = (VIEW_W / MAP_W) * (360 / view.span);
-  // Keep the projected world covering the viewport, so panning never shows
-  // empty space past the map edges.
-  const halfLon = view.span / 2;
-  view.lon = Math.max(-180 + halfLon, Math.min(180 - halfLon, view.lon));
-  const halfWorld = VIEW_H / (2 * k);
-  const minY = halfWorld;
-  const maxY = MAP_H - halfWorld;
-  view.lat = minY >= maxY
-    ? 0
-    : inverseMercatorY(Math.max(minY, Math.min(maxY, mercatorY(view.lat))));
+  const smallest = map.width / WORLD;
+  view.scale = Math.max(smallest, Math.min(smallest * 24, view.scale));
+  const halfX = map.width / 2 / view.scale;
+  const halfY = map.height / 2 / view.scale;
+  view.x = Math.max(halfX, Math.min(WORLD - halfX, view.x));
+  view.y = halfY * 2 > BOTTOM - TOP ? (TOP + BOTTOM) / 2 : Math.max(TOP + halfY, Math.min(BOTTOM - halfY, view.y));
   return view;
 }
 
+function drawMap() {
+  map.frame ||= requestAnimationFrame(() => {
+    map.frame = 0;
+    renderMap();
+  });
+}
+
 function renderMap() {
-  const boot = state.boot;
-  if (!boot) return;
-  const svg = $("#map");
-  const view = mapView();
-  const k = (VIEW_W / MAP_W) * (360 / view.span);
-  const tx = VIEW_W / 2 - ((view.lon + 180) / 360) * MAP_W * k;
-  const ty = VIEW_H / 2 - mercatorY(view.lat) * k;
-  const toScreen = (lon, lat) => [
-    ((lon + 180) / 360) * MAP_W * k + tx,
-    mercatorY(lat) * k + ty,
-  ];
+  const { boot } = state;
+  if (!boot || !map.width) return;
+  const view = clampView(state.view ||= homeView());
+  const left = map.width / 2 - view.x * view.scale;
+  const top = map.height / 2 - view.y * view.scale;
+  const project = (lon, lat) => [mapX(lon) * view.scale + left, mapY(lat) * view.scale + top];
+  $("#map-land").setAttribute("transform", `translate(${left.toFixed(2)} ${top.toFixed(2)}) scale(${view.scale.toFixed(4)} ${(view.scale * 2).toFixed(4)})`);
 
   const parts = [];
-  parts.push(`<defs><clipPath id="map-clip"><rect x="0" y="0" width="${VIEW_W}" height="${VIEW_H}"></rect></clipPath></defs>`);
-  parts.push(`<g clip-path="url(#map-clip)">`);
-  parts.push(`<rect class="map-ocean" x="0" y="0" width="${VIEW_W}" height="${VIEW_H}"></rect>`);
-  parts.push(
-    `<g transform="translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${k.toFixed(4)})">` +
-    `<path class="land" d="${WORLD_LAND_PATH}"></path>` +
-    `<path class="land-edge" d="${WORLD_LAND_PATH}"></path></g>`
-  );
+  const home = homeOf(boot);
+  const radius = ((boot.summary || {}).allow || {}).radius_km || 0;
+  if (home && radius) parts.push(`<polygon class="home-ring" points="${circle(home, radius, project)}"/>`);
 
-  const lonStep = view.span > 200 ? 60 : view.span > 90 ? 30 : 15;
-  for (let lon = -180; lon <= 180; lon += lonStep) {
-    const [x] = toScreen(lon, 0);
-    if (x < -1 || x > VIEW_W + 1) continue;
-    parts.push(`<line class="graticule" x1="${x.toFixed(1)}" y1="0" x2="${x.toFixed(1)}" y2="${VIEW_H}"></line>`);
-  }
-  const latTop = inverseMercatorY((0 - ty) / k);
-  const latBottom = inverseMercatorY((VIEW_H - ty) / k);
-  for (let lat = Math.floor(latTop / 30) * 30; lat <= Math.ceil(latBottom / 30) * 30; lat += 30) {
-    if (lat < -80 || lat > 80) continue;
-    const [, y] = toScreen(0, lat);
-    parts.push(`<line class="graticule" x1="0" y1="${y.toFixed(1)}" x2="${VIEW_W}" y2="${y.toFixed(1)}"></line>`);
+  const dots = (boot.clusters || [])
+    .filter((c) => state.showAll || c.observed || c.allowed)
+    .map((c) => {
+      const [x, y] = project(c.lon, c.lat);
+      return { c, x, y, r: Math.min(8, 3.2 + Math.sqrt(c.server_count || 1) * 0.25) };
+    })
+    .filter((d) => d.x > -10 && d.x < map.width + 10 && d.y > -10 && d.y < map.height + 10)
+    .sort((a, b) => a.c.allowed - b.c.allowed || a.c.bytes - b.c.bytes);
+  for (const d of dots) {
+    parts.push(`<g class="place ${d.c.allowed ? "ok" : ""}" data-key="${esc(d.c.key)}"><circle cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="${d.r.toFixed(1)}"/></g>`);
   }
 
-  const policy = boot.summary || {};
-  const home = boot.policy_home || demoHome(boot);
-  if (home && typeof home.lat === "number" && policy.allow && policy.allow.radius_km > 0) {
-    const ring = circlePoints(home.lat, home.lon, policy.allow.radius_km, toScreen);
-    parts.push(`<polygon class="home-ring" points="${ring}"></polygon>`);
-  }
-
-  const clusters = (boot.clusters || []).filter((c) => state.showSeed || c.observed || c.allowed);
-  const top = clusters.slice().sort((a, b) => b.bytes - a.bytes).slice(0, 6);
-  const labelBoxes = [];
-  const overlaps = (box) => labelBoxes.some(
-    (b) => box.x < b.x + b.w && box.x + box.w > b.x && box.y < b.y + b.h && box.y + box.h > b.y
-  );
-  const placeLabel = (city, x, y) => {
-    const text = String(city || "");
-    if (!text) return "";
-    const w = text.length * 5.4 + 4;
-    const box = { x, y: y - 8, w, h: 12 };
-    if (overlaps(box)) return "";
-    labelBoxes.push(box);
-    return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}">${esc(text)}</text>`;
-  };
-  for (const c of clusters) {
-    if (c.lat === null || c.lon === null) continue;
-    const [x, y] = toScreen(c.lon, c.lat);
-    if (x < -12 || x > VIEW_W + 12 || y < -12 || y > VIEW_H + 12) continue;
-    const r = Math.max(3.2, Math.min(8, 2.6 + Math.sqrt(c.server_count || 1) * 0.9));
-    const label = top.includes(c) ? placeLabel(c.city || c.region, x + r + 3, y + 3) : "";
-    parts.push(
-      `<g class="cluster ${c.allowed ? "" : "blocked"}" data-region="${esc(c.region_key || "")}">` +
-      `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}"><title>${esc(c.city || "Unknown")} - ${esc(c.region || c.country || "")}${c.avg_rtt_ms ? ` - ${c.avg_rtt_ms} ms` : ""}</title></circle>${label}</g>`
-    );
-  }
-
-  if (home && typeof home.lat === "number") {
-    const [x, y] = toScreen(home.lon, home.lat);
-    parts.push(`<circle class="home-marker" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5"></circle>`);
-    if (placeLabel("You", x + 8, y + 4)) {
-      parts.push(`<text class="home-label" x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}">You</text>`);
+  const taken = dots.map((d) => [d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r]);
+  const label = (text, x, y, r) => {
+    const width = text.length * 6.2;
+    for (const right of [true, false]) {
+      const start = right ? x + r + 4 : x - r - 4 - width;
+      const box = [start, y - 7, start + width, y + 7];
+      if (box[0] < 4 || box[2] > map.width - 4) continue;
+      if (taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+      taken.push(box);
+      parts.push(`<text x="${(right ? start : start + width).toFixed(1)}" y="${(y + 4).toFixed(1)}" ${right ? "" : 'text-anchor="end"'}>${esc(text)}</text>`);
+      return;
     }
-  }
-  parts.push(`</g>`);
-
-  svg.innerHTML = parts.join("");
-}
-
-function mapPoint(event) {
-  const svg = $("#map");
-  const pt = svg.createSVGPoint();
-  pt.x = event.clientX;
-  pt.y = event.clientY;
-  const local = pt.matrixTransform(svg.getScreenCTM().inverse());
-  const view = mapView();
-  const k = (VIEW_W / MAP_W) * (360 / view.span);
-  const tx = VIEW_W / 2 - ((view.lon + 180) / 360) * MAP_W * k;
-  const ty = VIEW_H / 2 - mercatorY(view.lat) * k;
-  return {
-    lon: (((local.x - tx) / k) / MAP_W) * 360 - 180,
-    lat: inverseMercatorY((local.y - ty) / k),
   };
-}
-
-async function setHomeAt(event) {
-  const { lat, lon } = mapPoint(event);
-  if (lat < -60 || lat > 75 || lon < -180 || lon > 180) return;
-  await call("set_home", lat, lon);
-  state.mapView = { span: Math.min(mapView().span, 130), lat, lon };
-  await refresh();
-  const updated = state.boot && state.boot.policy_home;
-  toast(updated && updated.label ? `Home set to ${updated.label}` : "Home location updated");
-}
-
-function zoomMap(factor, anchor) {
-  const view = mapView();
-  const before = { ...view };
-  const next = Math.max(40, Math.min(360, before.span * factor));
-  if (next === before.span) return;
-  view.span = next;
-  if (anchor) {
-    const k = (VIEW_W / MAP_W) * (360 / before.span);
-    const tx = VIEW_W / 2 - ((before.lon + 180) / 360) * MAP_W * k;
-    const ty = VIEW_H / 2 - mercatorY(before.lat) * k;
-    const wx = (anchor.x - tx) / k;
-    const wy = (anchor.y - ty) / k;
-    const lon = (wx / MAP_W) * 360 - 180;
-    const lat = inverseMercatorY(wy);
-    view.lon = lon;
-    view.lat = Math.max(-60, Math.min(75, lat));
+  if (home) {
+    const [x, y] = project(home.lon, home.lat);
+    parts.push(`<circle class="home-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5"/>`);
+    taken.push([x - 6, y - 6, x + 6, y + 6]);
+    label("Home", x, y, 5);
   }
-  clampView(view);
-  renderMap();
+  for (const d of dots.slice().reverse().slice(0, 30)) label(d.c.city || d.c.region || "", d.x, d.y, d.r);
+  setHTML("#map-marks", parts.join(""));
 }
 
-function focusHome() {
-  const boot = state.boot;
-  const home = boot && (boot.policy_home || demoHome(boot));
-  if (!home || typeof home.lat !== "number") {
-    toast("Set a home location first", "warn");
-    return;
-  }
-  state.mapView = { span: 130, lat: home.lat, lon: home.lon };
-  renderMap();
-}
-
-function demoHome(boot) {
-  const text = boot.policy_text || "";
-  const lat = /lat:\s*(-?\d+(?:\.\d+)?)/.exec(text);
-  const lon = /lon:\s*(-?\d+(?:\.\d+)?)/.exec(text);
-  if (lat && lon) return { lat: Number(lat[1]), lon: Number(lon[1]) };
-  return null;
-}
-
-function circlePoints(lat, lon, km, project) {
+function circle(home, km, project) {
   const points = [];
-  const d = km / 6371;
-  for (let i = 0; i <= 64; i += 1) {
-    const brg = (i / 64) * 2 * Math.PI;
-    const lat1 = (lat * Math.PI) / 180;
-    const lon1 = (lon * Math.PI) / 180;
-    const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(brg));
-    const lon2 = lon1 + Math.atan2(Math.sin(brg) * Math.sin(d) * Math.cos(lat1), Math.cos(d) - Math.sin(lat1) * Math.sin(lat2));
-    const [x, y] = project((lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI);
-    points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  const angle = km / 6371;
+  const lat = (home.lat * Math.PI) / 180;
+  const lon = (home.lon * Math.PI) / 180;
+  for (let i = 0; i < 72; i += 1) {
+    const bearing = (i / 36) * Math.PI;
+    const lat2 = Math.asin(Math.sin(lat) * Math.cos(angle) + Math.cos(lat) * Math.sin(angle) * Math.cos(bearing));
+    const lon2 = lon + Math.atan2(Math.sin(bearing) * Math.sin(angle) * Math.cos(lat), Math.cos(angle) - Math.sin(lat) * Math.sin(lat2));
+    points.push(project((lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI).map((n) => n.toFixed(1)).join(","));
   }
   return points.join(" ");
 }
 
+function mapPoint(event) {
+  const box = $("#map").getBoundingClientRect();
+  const { view } = state;
+  return {
+    x: (event.clientX - box.left - map.width / 2) / view.scale + view.x,
+    y: (event.clientY - box.top - map.height / 2) / view.scale + view.y,
+  };
+}
+
+function zoomMap(factor, anchor = state.view) {
+  const { view } = state;
+  const before = view.scale;
+  view.scale *= factor;
+  clampView(view);
+  const kept = before / view.scale;
+  view.x = anchor.x - (anchor.x - view.x) * kept;
+  view.y = anchor.y - (anchor.y - view.y) * kept;
+  drawMap();
+}
+
+function showTip(event) {
+  const target = event && event.target.closest(".place");
+  const tip = $("#map-tip");
+  tip.hidden = !target;
+  if (!target) return;
+  const c = state.boot.clusters.find((item) => item.key === target.dataset.key);
+  if (!c) return;
+  setHTML(tip, `<strong>${esc(c.city || "Unknown")}</strong><span class="muted">${esc(place(c.region, c.country))}</span><br>${c.avg_rtt_ms ? `${ping(c.avg_rtt_ms)} · ` : ""}${c.allowed ? "Allowed" : "Blocked"}`);
+  const box = $("#map").getBoundingClientRect();
+  const x = event.clientX - box.left;
+  const y = event.clientY - box.top;
+  tip.style.left = `${Math.min(x + 14, map.width - tip.offsetWidth - 8)}px`;
+  tip.style.top = `${y + 16 + tip.offsetHeight > map.height ? y - tip.offsetHeight - 10 : y + 16}px`;
+}
+
+function bindMap() {
+  const svg = $("#map");
+  setHTML("#map-land", `<path d="${WORLD_LAND_PATH}"/>`);
+  new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    if (!width) return;
+    if (state.view && map.width) state.view.scale *= width / map.width;
+    Object.assign(map, { width, height });
+    renderMap();
+  }).observe($("#map-shell"));
+
+  svg.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    showTip(null);
+    zoomMap(event.deltaY > 0 ? 0.8 : 1.25, mapPoint(event));
+  }, { passive: false });
+
+  let drag = null;
+  // Pointer capture makes the map itself the target of the events that follow.
+  let pressed = null;
+  svg.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !state.view) return;
+    pressed = event.target.closest(".place");
+    drag = { x: event.clientX, y: event.clientY, view: { ...state.view }, place: pressed, moved: false };
+    svg.setPointerCapture(event.pointerId);
+  });
+  svg.addEventListener("pointermove", (event) => {
+    if (!drag) return showTip(event);
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    drag.moved = true;
+    svg.classList.add("is-dragging");
+    showTip(null);
+    state.view.x = drag.view.x - dx / state.view.scale;
+    state.view.y = drag.view.y - dy / state.view.scale;
+    drawMap();
+  });
+  const release = () => {
+    if (drag && !drag.moved && drag.place) revealRegion(drag.place.dataset.key);
+    drag = null;
+    svg.classList.remove("is-dragging");
+  };
+  svg.addEventListener("pointerup", release);
+  svg.addEventListener("pointercancel", () => { drag = null; svg.classList.remove("is-dragging"); });
+  svg.addEventListener("pointerleave", () => showTip(null));
+  svg.addEventListener("dblclick", async (event) => {
+    if (pressed) return;
+    if (state.boot.config.streamer_mode) return toast("Turn off streamer mode to move your home.", "bad");
+    const { x, y } = mapPoint(event);
+    const done = await mutate(call("set_home", mapLat(y), mapLon(x)));
+    if (done) toast(`Home is now ${homeName()}`);
+  });
+
+  on("#map-zoom-in", "click", () => zoomMap(1.5));
+  on("#map-zoom-out", "click", () => zoomMap(1 / 1.5));
+  on("#map-world", "click", () => { state.view = { x: 500, y: 380, scale: 0 }; renderMap(); });
+  on("#map-home", "click", () => {
+    if (!homeOf(state.boot)) return toast("Set your home first.", "bad");
+    state.view = homeView();
+    renderMap();
+  });
+}
+
+/* ---------- regions ---------- */
+
+function regionOn(region) {
+  const pending = state.region.pending[region.key];
+  return pending !== undefined ? pending : blocklist() ? region.permitted : region.allowed;
+}
+
 function visibleRegions() {
-  const boot = state.boot;
-  let regions = (boot.regions || []).filter((r) => {
-    if (state.regionMode === "observed" && !r.observed) return false;
-    if (state.regionMode === "allowed" && !r.allowed) return false;
-    if (state.regionQuery) {
-      const q = state.regionQuery.toLowerCase();
-      if (!`${r.label} ${r.country} ${r.region_code}`.toLowerCase().includes(q)) return false;
-    }
-    return true;
-  });
-  return regions.sort((a, b) => {
-    const ar = a.avg_rtt_ms ?? 9999;
-    const br = b.avg_rtt_ms ?? 9999;
-    return ar - br;
-  });
+  const query = state.region.query.trim().toLowerCase();
+  return (state.boot.regions || [])
+    .filter((region) => {
+      if (state.region.filter === "played" && !region.observed) return false;
+      if (state.region.filter === "allowed" && !regionOn(region)) return false;
+      return !query || `${region.label} ${region.country} ${region.region_code}`.toLowerCase().includes(query);
+    })
+    .sort((a, b) => (a.avg_rtt_ms || 9999) - (b.avg_rtt_ms || 9999) || a.label.localeCompare(b.label));
 }
 
 function renderRegions() {
-  const boot = state.boot;
-  const blocklist = (boot.summary || {}).mode === "blocklist";
-  const regions = visibleRegions();
-  const list = $("#region-list");
-  const byCountry = new Map();
-  for (const r of regions) {
-    if (!byCountry.has(r.country_code)) byCountry.set(r.country_code, []);
-    byCountry.get(r.country_code).push(r);
+  const { boot } = state;
+  const all = boot.regions || [];
+  const visible = visibleRegions();
+  const sizes = {};
+  for (const region of all) sizes[region.country_code] = (sizes[region.country_code] || 0) + 1;
+  const groups = new Map();
+  for (const region of visible) {
+    if (!groups.has(region.country_code)) groups.set(region.country_code, []);
+    groups.get(region.country_code).push(region);
   }
-
-  const isOn = (r) => (state.regionPending[r.key] !== undefined
-    ? state.regionPending[r.key]
-    : (blocklist ? r.permitted : r.allowed));
 
   const html = [];
-  for (const [cc, group] of byCountry) {
-    const country = group[0].country || cc;
-    const allOn = group.every(isOn);
-    html.push(`<div class="region-group">
-      <div class="region-group-head">
-        <input type="checkbox" data-group="${esc(cc)}" ${allOn ? "checked" : ""} aria-label="Toggle ${esc(country)}">
-        <span>${esc(country)}</span>
-        <span class="count">${group.length}</span>
-      </div>`);
-    for (const r of group) {
-      const on = isOn(r);
-      html.push(`<label class="region-row ${on ? "" : "is-off"}">
-        <input type="checkbox" data-region="${esc(r.key)}" ${on ? "checked" : ""}>
-        <span class="name">${esc(r.label || r.region)}</span>
-        <span class="meta ${r.avg_rtt_ms && r.avg_rtt_ms <= 40 ? "hot" : ""}">${r.avg_rtt_ms ? `${r.avg_rtt_ms} ms` : "no ping"}</span>
-        <span class="meta">${r.server_count} srv</span>
-      </label>`);
+  const row = (region, child) => `<label class="region-row ${child ? "child" : ""}" data-key="${esc(region.key)}">
+    <input type="checkbox" data-region="${esc(region.key)}" ${regionOn(region) ? "checked" : ""}>
+    <span class="name">${esc(region.label)}${child || region.label === region.country ? "" : `<span>${esc(region.country)}</span>`}</span>
+    <span class="side ${pingClass(region.avg_rtt_ms)}">${region.avg_rtt_ms ? `${region.avg_rtt_ms} ms` : ""}</span>
+  </label>`;
+  for (const [code, group] of groups) {
+    if (sizes[code] === 1) {
+      html.push(row(group[0], false));
+      continue;
     }
-    html.push("</div>");
+    const active = group.filter(regionOn).length;
+    html.push(`<label class="region-row head">
+      <input type="checkbox" data-group="${esc(code)}" ${active === group.length ? "checked" : active ? "data-some" : ""}>
+      <span class="name">${esc(group[0].country)}</span><span class="side">${active} of ${group.length}</span>
+    </label>`, ...group.map((region) => row(region, true)));
   }
-  list.innerHTML = html.join("") || '<div class="empty">No regions match this filter yet. Play a match so the catalog can locate servers.</div>';
-  $("#region-count").textContent = `${regions.length} of ${(boot.regions || []).length} locations`;
-  $("#select-visible").textContent = blocklist ? "Unblock visible" : "Allow visible";
-  $("#clear-regions").textContent = blocklist ? "Clear blocklist" : "Clear allowlist";
 
-  const radius = (boot.summary && boot.summary.allow && boot.summary.allow.radius_km) || 0;
-  $("#radius").value = String(Math.min(3000, radius));
-  $("#radius-value").textContent = radius ? `${Math.round(radius)} km` : "Off";
-  const home = boot.policy_home || demoHome(boot);
-  $("#home-label").textContent = home && home.hidden
-    ? home.label
-    : home && typeof home.lat === "number"
-      ? (home.label || `${home.lat.toFixed(2)}, ${home.lon.toFixed(2)}`)
-      : "Not set";
+  const list = $("#region-list");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
+  if (setHTML(list, html.join("") || '<p class="empty">No regions match.</p>')) {
+    list.querySelectorAll("[data-some]").forEach((box) => { box.indeterminate = true; });
+    if (focused) {
+      const [name, value] = focused.region ? ["region", focused.region] : ["group", focused.group];
+      const box = list.querySelector(`[data-${name}="${CSS.escape(value)}"]`);
+      if (box) box.focus({ preventScroll: true });
+    }
+  }
+
+  const active = all.filter(regionOn).length;
+  setText("#region-count", `${active} of ${all.length} allowed`);
+  setText("#select-visible", state.region.query || state.region.filter !== "all" ? "Allow shown" : "Allow all");
+  setText("#clear-regions", blocklist() ? "Unblock all" : "Clear");
+  $("#select-visible").disabled = !visible.length;
+
+  const summary = boot.summary || {};
+  const radius = Math.round((summary.allow || {}).radius_km || 0);
+  const slider = $("#radius");
+  if (document.activeElement !== slider || !slider.matches(":active")) {
+    slider.value = String(radius);
+    showRadius(radius);
+  }
+  const home = boot.policy_home || {};
+  setText("#home-label", homeName());
+  $("#home-hint").hidden = Boolean(home.hidden);
+  $("#clear-home").hidden = !homeOf(boot);
+  $("#show-seed").checked = state.showAll;
+  renderMap();
 }
 
-function renderProviders() {
-  const boot = state.boot;
-  if (!boot) return;
-  const payload = boot.providers || { providers: [], unknown: 0 };
-  const rows = payload.providers || [];
-  const options = (rule) => `
-    <option value="none"${rule === "none" ? " selected" : ""}>No rule</option>
-    <option value="allow"${rule === "allow" ? " selected" : ""}>Allow only</option>
-    <option value="deny"${rule === "deny" ? " selected" : ""}>Block</option>`;
-  $("#providers-table tbody").innerHTML = rows.map((p) => `
-    <tr>
-      <td>${esc(p.provider)}${p.asn ? `<div class="hint">AS${esc(String(p.asn))}</div>` : ""}</td>
-      <td class="num">${p.servers.toLocaleString()}</td>
-      <td class="num">${p.regions}</td>
-      <td class="num">${fmtPing(p.avg_rtt_ms)}</td>
-      <td class="num">${fmtBytes(p.bytes)}</td>
-      <td><select class="provider-rule" data-provider="${esc(p.provider)}">${options(p.rule || "none")}</select></td>
-    </tr>`).join("") + (payload.unknown
-      ? `<tr><td>Unclassified<div class="hint">No provider in the lists</div></td><td class="num">${payload.unknown.toLocaleString()}</td><td class="num">--</td><td class="num">--</td><td class="num">--</td><td>--</td></tr>`
-      : "");
-  $("#providers-empty").hidden = rows.length > 0;
-  $("#providers-table").hidden = rows.length === 0;
+function showRadius(value) {
+  setText("#radius-value", value ? `Within ${count(value)} km` : "Off");
+  $("#radius").style.setProperty("--fill", `${(value / 3000) * 100}%`);
 }
 
-function renderServers() {
-  const boot = state.boot;
-  if (!boot) return;
-  renderProviders();
-  const q = state.serverQuery.toLowerCase();
-  let rows = (boot.servers || []).filter((s) => {
-    if (state.serverVerdict === "allowed" && !s.allowed) return false;
-    if (state.serverVerdict === "blocked" && s.allowed) return false;
-    if (state.serverVerdict === "observed" && !s.packets) return false;
-    if (q && !`${s.cidr} ${s.city} ${s.region} ${s.country} ${s.provider || ""}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
+function revealRegion(clusterKey) {
+  const cluster = state.boot.clusters.find((item) => item.key === clusterKey);
+  if (!cluster) return;
+  if (!visibleRegions().some((region) => region.key === cluster.region_key)) {
+    state.region.filter = "all";
+    state.region.query = "";
+    $("#region-search").value = "";
+    setSegment("#region-filter", "all");
+    renderRegions();
+  }
+  const row = $(`.region-row[data-key="${CSS.escape(cluster.region_key)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  row.classList.remove("flash");
+  void row.offsetWidth;
+  row.classList.add("flash");
+}
 
-  const { key, asc } = state.serverSort;
-  rows = rows.sort((a, b) => {
-    const av = a[key] ?? (typeof b[key] === "number" ? -1 : "");
-    const bv = b[key] ?? (typeof a[key] === "number" ? -1 : "");
-    if (typeof av === "number" && typeof bv === "number") return asc ? av - bv : bv - av;
-    return asc ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av));
-  });
+async function setRegions(keys, allowed) {
+  for (const key of keys) state.region.pending[key] = allowed;
+  renderRegions();
+  const done = await mutate(blocklist() ? call("set_regions_blocked", keys, !allowed) : call("set_regions", keys, allowed));
+  for (const key of keys) delete state.region.pending[key];
+  if (state.screen === "regions") renderRegions();
+  if (done && state.boot.regions.some((region) => keys.includes(region.key) && regionOn(region) !== allowed)) {
+    toast(allowed ? "Still blocked by your rules file." : "Still allowed by your radius or rules file.", "bad");
+  }
+}
 
-  $("#servers-table tbody").innerHTML = rows.map((s) => `
-    <tr>
-      <td class="mono">${esc(s.cidr)}</td>
-      <td>${esc(s.city || "Unclassified")}</td>
-      <td>${esc(s.provider || "--")}${s.asn ? `<div class="hint">AS${esc(String(s.asn))}</div>` : ""}</td>
-      <td>${esc(s.region || s.country || "")}${s.region_key ? `<div class="hint">${esc(s.region_key)}</div>` : ""}</td>
-      <td class="num">${fmtPing(s.rtt_ms)}</td>
-      <td class="num">${s.packets ? s.packets.toLocaleString() : "--"}</td>
-      <td class="num">${fmtBytes(s.bytes)}</td>
-      <td><span class="verdict ${s.allowed ? "" : "blocked"}"><i></i>${s.allowed ? "Allowed" : "Blocked"}</span><div class="hint">${esc(s.verdict)}</div></td>
-    </tr>`).join("");
+/* ---------- servers ---------- */
+
+async function renderServers() {
+  const view = state.server;
+  setSegment("#server-tabs", view.tab);
+  $$("[data-tab]").forEach((el) => { el.hidden = el.dataset.tab !== view.tab; });
+  if (view.tab === "hosts") return renderHosts();
+
+  const request = ++view.request;
+  const { rows, total } = await call("get_servers", view.query.trim(), view.filter, view.sort, view.descending);
+  // A slower answer to an older search must not replace a newer one.
+  if (request !== view.request) return;
+  setHTML("#servers-table tbody", rows.map((row) => `<tr>
+    <td><strong>${esc(row.city || "Unknown location")}</strong><span class="sub">${esc(place(row.region, row.country))}</span></td>
+    <td>${esc(row.provider || "Unknown")}</td>
+    <td class="mono">${esc(row.cidr)}</td>
+    <td class="num">${ping(row.rtt_ms)}</td>
+    <td class="num">${bytes(row.bytes)}</td>
+    <td><span class="result ${row.allowed ? "good" : "poor"}">${row.allowed ? "Allowed" : "Blocked"}</span><span class="sub">${esc(reason(row.verdict))}</span></td>
+  </tr>`).join(""));
+  setText("#server-count", total > rows.length ? `First ${rows.length} of ${count(total)}` : plural(total, "server range"));
+  $("#servers-table").hidden = !rows.length;
   $("#servers-empty").hidden = rows.length > 0;
-  $("#servers-table").hidden = rows.length === 0;
-
-  $$("#servers-table th").forEach((th) => {
-    const k = th.dataset.sort;
-    th.classList.toggle("sorted", k === key);
-    th.classList.toggle("asc", k === key && asc);
+  $$("#servers-table th[data-sort]").forEach((th) => {
+    const active = th.dataset.sort === view.sort;
+    th.classList.toggle("sorted", active);
+    th.classList.toggle("asc", active && !view.descending);
   });
 }
 
-function renderPolicyFacts() {
-  const boot = state.boot;
+const HOST_RULES = [["none", "Allow", "ok"], ["allow", "Only", "ok"], ["deny", "Block", "bad"]];
+
+async function renderHosts() {
+  const { providers, unknown } = await call("get_providers");
+  const limited = !blocklist() && providers.some((host) => host.rule === "allow");
+  const tips = {
+    none: limited ? "Blocked while another company is set to Only" : "Use this company's servers in your regions",
+    allow: blocklist() ? "Click Use recommended on Regions first" : "Play only on companies set to Only",
+    deny: "Never play on this company's servers",
+  };
+  setHTML("#hosts-table tbody", providers.map((host) => `<tr>
+    <td><strong>${esc(host.provider)}</strong></td>
+    <td class="num">${count(host.servers)}</td>
+    <td class="num">${host.regions}</td>
+    <td class="num">${ping(host.avg_rtt_ms)}</td>
+    <td class="num">${bytes(host.bytes)}</td>
+    <td><div class="segmented" data-host="${esc(host.provider)}" role="group" aria-label="Rule for ${esc(host.provider)}">${HOST_RULES
+      .map(([value, label, tone]) => `<button data-value="${value}" title="${tips[value]}" ${value === "allow" && blocklist() ? "disabled" : ""} aria-pressed="${host.rule === value}" class="${host.rule === value ? `is-active ${value === "none" ? "" : tone}` : ""}">${label}</button>`).join("")}</div></td>
+  </tr>`).join("") + (unknown && providers.length ? `<tr><td class="muted">Unknown company</td><td class="num">${count(unknown)}</td><td colspan="4"></td></tr>` : ""));
+  $("#hosts-table").hidden = !providers.length;
+  $("#hosts-empty").hidden = providers.length > 0;
+}
+
+/* ---------- rules ---------- */
+
+function setPolicyState(text, kind, hint = "") {
+  setText("#policy-state", text);
+  $("#policy-state").className = `tag ${kind}`;
+  $("#policy-editor").classList.toggle("invalid", kind === "bad");
+  setText("#policy-hint", hint);
+}
+
+function renderRules() {
+  const { boot } = state;
+  const hidden = Boolean(boot.config.streamer_mode);
+  const editor = $("#policy-editor");
+  editor.disabled = hidden;
+  if (hidden || !state.policyDirty) {
+    const text = hidden ? "Hidden while streamer mode is on." : boot.policy_text;
+    if (editor.value !== text) editor.value = text;
+    if (hidden) setPolicyState("Hidden", "");
+    else if (boot.policy_error) setPolicyState("Not applied", "bad", boot.policy_error);
+    else setPolicyState("Saved", "ok");
+  }
+  $("#policy-save").disabled = $("#policy-revert").disabled = hidden || !state.policyDirty;
+  setText("#policy-path", (boot.paths || {}).policy || "");
+
   const summary = boot.summary || {};
   const allow = summary.allow || {};
-  const facts = [
-    ["Mode", summary.mode === "allowlist" ? "Allowlist" : "Blocklist"],
-    ["Regions allowed", allow.regions ? allow.regions.length : 0],
-    ["Countries allowed", allow.countries ? allow.countries.length : 0],
-    ["Providers allowed", allow.providers ? allow.providers.length : 0],
-    ["Providers blocked", summary.deny && summary.deny.providers ? summary.deny.providers.length : 0],
-    ["Radius", allow.radius_km ? `${Math.round(allow.radius_km)} km` : "Off"],
+  const deny = summary.deny || {};
+  const size = (list) => (list || []).length;
+  const listed = blocklist() ? deny : allow;
+  const listings = [
+    ["Mode", blocklist() ? "Blocklist" : "Allowlist"],
+    [blocklist() ? "Regions blocked" : "Regions allowed", size(listed.regions)],
+    [blocklist() ? "Countries blocked" : "Countries allowed", size(listed.countries)],
+    ["Servers blocked", size(deny.cidrs)],
+    ["Companies set to Only", size(allow.providers)],
+    ["Companies blocked", size(deny.providers)],
+    ["Radius", allow.radius_km ? `${count(Math.round(allow.radius_km))} km` : "Off"],
     ["Ping limit", summary.max_rtt_ms ? `${summary.max_rtt_ms} ms` : "Off"],
-    ["Unknown endpoints", summary.unknown === "deny" ? "Blocked" : "Allowed"],
+    ["Unknown servers", summary.unknown === "deny" ? "Blocked" : "Allowed"],
   ];
-  $("#policy-facts").innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
-  $("#policy-scope").textContent = `${summary.allowed_clusters || 0} of ${summary.clusters || 0} located clusters allowed`;
-
-  const notices = [];
-  if (summary.empty_allowlist) notices.push("No allow rules. Every located server will be blocked.");
-  if (summary.unknown === "deny") notices.push("Unclassified endpoints are blocked. New servers will fail until they are located.");
-  const notice = $("#policy-notice");
-  notice.hidden = notices.length === 0;
-  notice.className = `notice ${summary.empty_allowlist ? "bad" : ""}`;
-  notice.innerHTML = notices.map((n) => `<div>${esc(n)}</div>`).join("");
+  facts("#policy-facts", listings.filter(([, value]) => value !== 0));
+  $("#policy-notice").hidden = !summary.empty_allowlist;
+  setText("#policy-notice", summary.empty_allowlist ? "Nothing is allowed, so every known server is blocked." : "");
 }
 
-function renderUpdateFields(boot) {
-  const up = boot.update || {};
-  const cfg = boot.config || {};
-  $("#update-current").textContent = `Version ${boot.version}`;
-  $("#set-autoupdate").checked = cfg.check_updates !== false;
-  let text = "Checks GitHub Releases. Nothing is downloaded until you choose Install.";
-  if (up.installing) text = "Installing now. The app will close and reopen.";
-  else if (up.downloading) text = `Downloading version ${up.version}: ${up.progress || 0}%.`;
-  else if (up.downloaded) text = `Version ${up.version} is downloaded and ready to install.`;
-  else if (up.checking) text = "Checking GitHub for the latest release...";
-  else if (up.error) text = up.error;
-  else if (up.available) text = `Version ${up.version} is available.`;
-  else if (up.checked) text = "You are running the latest version.";
-  $("#update-status").textContent = text;
-  const install = $("#install-update");
-  install.hidden = !up.available;
-  install.textContent = up.downloaded ? "Install and restart" : "Download update";
-  install.disabled = Boolean(up.checking || up.downloading || up.installing);
-  const check = $("#check-updates");
-  check.disabled = Boolean(up.checking || up.downloading || up.installing);
-  check.textContent = up.checking ? "Checking..." : "Check for updates";
-}
+/* ---------- diagnostics ---------- */
 
-function renderSettings() {
-  const boot = state.boot;
-  const cfg = boot.config || {};
-  const summary = boot.summary || {};
-  $("#set-theme").value = cfg.theme || "midnight";
-  $("#set-startup").checked = Boolean(cfg.start_with_windows);
-  $("#set-autofilter").checked = Boolean(cfg.filtering);
-  $("#set-tray").checked = cfg.minimize_to_tray !== false;
-  $("#set-streamer").checked = Boolean(cfg.streamer_mode);
-  $("#set-unknown").value = summary.unknown || "allow";
-  $("#set-geo").checked = Boolean(cfg.auto_geolocate);
-  $("#show-seed").checked = Boolean(state.showSeed);
+const CAPTURE_STATES = {
+  starting: "Starting",
+  watching: "Watching the game",
+  "waiting for game": "Waiting for the game",
+  "waiting for game to settle": "Waiting for the game",
+  "administrator required": "Needs administrator",
+  "capture unavailable": "Not available",
+  "capture error": "Failed",
+};
 
-  renderUpdateFields(boot);
-  const stats = boot.stats || {};
-  $("#catalog-facts").innerHTML = [
-    ["Known ranges", (stats.ranges || 0).toLocaleString()],
-    ["Observed ranges", (stats.observed_ranges || 0).toLocaleString()],
-    ["Traffic recorded", fmtBytes(stats.bytes || 0)],
-  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+function renderDiagnostics() {
+  const { boot } = state;
+  const { state: live, capture = {}, firewall = {}, summary = {} } = boot;
+  let blocking = `${count(firewall.ranges)} address ranges blocked`;
+  if (!boot.elevated) blocking = "Needs administrator";
+  else if (firewall.error) blocking = `Failed: ${firewall.error}`;
+  else if (!live.filtering) blocking = "Filtering is off";
+  else if (!firewall.active) blocking = !firewall.available ? "Not available" : boot.game ? "Nothing to block" : "Waiting for the game";
+  const status = captureError() || CAPTURE_STATES[capture.status] || capture.status || "Unknown";
 
-  const update = boot.catalog_update || {};
-  $("#catalog-update-status").textContent = update.message
-    || "Adds ranges from Geomate, cod-server-list, Vultr and Google Cloud.";
-  $("#update-catalog").disabled = Boolean(update.running);
-
-  const capture = boot.capture || {};
-  const driverError = boot.driver_error || "";
-  $("#app-facts").innerHTML = [
+  facts("#status-facts", [
     ["Version", boot.version],
     ["Administrator", boot.elevated ? "Yes" : "No"],
-    ["Traffic capture", boot.driver ? (capture.running ? "Watching" : "Ready") : "Unavailable"],
-    [
-      "Game",
-      boot.game
-        ? `${boot.game.name} (${boot.game.pid}) via ${boot.game.match || "name"}`
-        : "Not detected",
-    ],
-  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+    ["Game", boot.game || "Not running"],
+    ["Traffic", status],
+    ["Blocking", blocking],
+    ["Game service addresses", count(summary.service_pins)],
+  ]);
+  facts("#session-facts", [
+    ["Matches played", count(live.match_count)],
+    ["Matches blocked", count(live.cancelled_total)],
+    ["Packets allowed", count(live.allowed_packets)],
+    ["Packets to blocked servers", count(live.denied_packets)],
+    ["Packets per second", count(Math.round(capture.packets_per_second || 0))],
+    ["Game ports", (capture.watched || []).join(", ") || "None"],
+  ]);
 
-  const st = boot.state || {};
-  $("#diag-facts").innerHTML = [
-    ["Watched UDP ports", (capture.watched || capture.ports || []).join(", ") || "None"],
-    ["Service endpoints pinned", summary.service_pins || 0],
-    ["Policy", `${summary.mode || "?"}, unknown ${summary.unknown || "?"}`],
-    ["Allowed regions", (summary.allow && summary.allow.regions ? summary.allow.regions.length : 0)],
-    ["Provider rules", `${(summary.allow && summary.allow.providers ? summary.allow.providers.length : 0)} allow, ${(summary.deny && summary.deny.providers ? summary.deny.providers.length : 0)} deny`],
-    ["In policy / outside policy", `${st.allowed_packets || 0} / ${st.denied_packets || 0}`],
-    ["Matches recorded", st.match_count || 0],
-    ["Matches cancelled", st.cancelled_total || 0],
-    ["Observed packets", `${(capture.packets || 0).toLocaleString()} (${capture.packets_per_second || 0}/s)`],
-    ["Capture status", capture.status || "unknown"],
-    ["Blocking", blockingText(boot.firewall || {}, st)],
-  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(String(v))}</dd>`).join("");
-
-  $("#driver-error-wrap").hidden = !driverError;
-  $("#driver-error-text").textContent = driverError;
-
-  const recent = st.recent || [];
-  const blockedCount = $("#blocked-count");
-  if (blockedCount) blockedCount.textContent = recent.length ? `${recent.length} this session` : "";
-  $("#blocked-wrap").hidden = recent.length === 0;
-  $("#blocked-empty").hidden = recent.length > 0;
-  $("#blocked-table").querySelector("tbody").innerHTML = recent
-    .map(
-      (row) => `<tr>
-        <td><code>${esc(row.ip)}:${esc(row.port)}</code></td>
-        <td>${esc(row.reason || "")}</td>
-        <td class="muted">${esc(String(row.at || "").replace("T", " ").slice(0, 19))}</td>
-      </tr>`
-    )
-    .join("");
-
-  const streamer = Boolean(cfg.streamer_mode);
-  for (const id of ["#export-policy", "#import-policy"]) {
-    const el = $(id);
-    if (el) el.disabled = streamer;
-  }
+  const denied = (live.recent || []).filter((entry) => entry.denied);
+  setHTML("#blocked-table tbody", denied.map((entry) => `<tr>
+    <td class="mono">${esc(entry.ip)}${entry.port ? `:${esc(entry.port)}` : ""}</td><td>${esc(reason(entry.reason))}</td><td>${when(entry.at)}</td>
+  </tr>`).join(""));
+  $("#blocked-table").hidden = !denied.length;
+  $("#blocked-empty").hidden = denied.length > 0;
 }
 
-function loadPolicyEditor() {
-  const boot = state.boot;
-  if (!boot) return;
-  const streamer = Boolean((boot.config || {}).streamer_mode);
-  const editor = $("#policy-editor");
-  editor.disabled = streamer;
-  for (const id of ["#policy-save", "#policy-revert", "#policy-reset"]) {
-    const el = $(id);
-    if (el) el.disabled = streamer;
-  }
-  if (streamer) {
-    // The policy file carries the home coordinates, so it stays off screen
-    // until streamer mode is turned off.
-    if (!state.policyDirty) {
-      editor.value = "Streamer mode is on. Turn it off in Settings to view or edit the policy.";
-    }
-    $("#policy-path").textContent = "Hidden";
-    $("#policy-state").textContent = "Hidden";
-    $("#policy-state").className = "tag";
-    renderPolicyFacts();
-    return;
-  }
-  if (!state.policyDirty) {
-    $("#policy-editor").value = boot.policy_text;
-    state.lastPolicyText = boot.policy_text;
-  }
-  $("#policy-path").textContent = boot.paths ? boot.paths.policy : "";
-  $("#policy-state").textContent = boot.policy_error ? "Rejected" : "Valid";
-  $("#policy-state").className = `tag ${boot.policy_error ? "bad" : "ok"}`;
-  renderPolicyFacts();
+function report() {
+  const { version, elevated, driver, driver_error, game, capture, firewall, summary, config, state: live } = state.boot;
+  const text = JSON.stringify({ version, elevated, driver, driver_error, game, capture, firewall, summary, state: live }, null, 2);
+  return config.streamer_mode ? text.replace(/\b\d{1,3}(\.\d{1,3}){3}(\/\d+)?\b/g, "Hidden") : text;
 }
 
-/* ------------------------------------------------------------------ */
-/* Data flow                                                          */
-/* ------------------------------------------------------------------ */
+/* ---------- settings ---------- */
 
-function applyTheme(name) {
-  document.documentElement.dataset.theme = name || "midnight";
+function renderSettings() {
+  const { config, stats = {}, summary = {}, update = {}, version, catalog_update: catalog = {} } = state.boot;
+  $$("#themes button").forEach((button) => button.setAttribute("aria-checked", button.dataset.value === (config.theme || "midnight")));
+  $("#set-startup").checked = Boolean(config.start_with_windows);
+  $("#set-tray").checked = config.minimize_to_tray !== false;
+  $("#set-streamer").checked = Boolean(config.streamer_mode);
+  $("#set-geo").checked = Boolean(config.auto_geolocate);
+  $("#set-autoupdate").checked = config.check_updates !== false;
+  setSegment("#set-unknown", summary.unknown || "allow");
+  setText("#unknown-hint", blocklist() ? "Block stops every server your rules don't allow."
+    : `Block keeps you off servers that might be far away${(summary.soft || {}).enabled ? ", unless a search takes too long" : ""}.`);
+
+  const busy = Boolean(update.checking || update.downloading || update.installing);
+  setText("#update-current", `Version ${version}`);
+  setText("#update-status", update.installing ? "Installing. The app closes and opens again."
+    : update.downloading ? `Downloading version ${update.version}: ${update.progress || 0}%`
+      : update.checking ? "Checking GitHub"
+        : update.error ? update.error
+          : update.available ? `Version ${update.version} is ${update.downloaded ? "ready to install" : "available"}.`
+            : update.checked ? "You have the latest version." : "Not checked yet.");
+  $("#check-updates").disabled = busy;
+  $("#check-updates").hidden = Boolean(update.available);
+  $("#install-update").hidden = !update.available;
+  $("#install-update").disabled = busy;
+
+  facts("#catalog-facts", [
+    ["Server ranges known", count(stats.ranges)],
+    ["Seen in your matches", count(stats.observed_ranges)],
+  ]);
+  setText("#catalog-status", catalog.message || "Public lists of Call of Duty, Vultr and Google Cloud servers.");
+  $("#update-catalog").disabled = Boolean(catalog.running);
+  $("#export-discovered").disabled = $("#export-policy").disabled = $("#import-policy").disabled = Boolean(config.streamer_mode);
 }
+
+const RENDER = {
+  dashboard: renderDashboard,
+  regions: renderRegions,
+  servers: renderServers,
+  rules: renderRules,
+  diagnostics: renderDiagnostics,
+  settings: renderSettings,
+};
+
+/* ---------- data flow ---------- */
 
 async function refresh() {
   try {
-    const boot = await call("bootstrap");
-    state.boot = boot;
-    applyTheme(boot.config.theme);
-    state.showSeed = Boolean(boot.config.show_seed_clusters);
-    renderChrome(boot);
-    renderDashboard(boot);
-    renderRegions();
-    renderMap();
-    renderServers();
-    renderSettings();
-    if (state.screen === "rules" && !state.policyDirty) loadPolicyEditor();
-    if (!boot.config.wizard_done && (!DEMO || state.wizardPreview) && !state.wizardShown) {
+    state.boot = await call("bootstrap");
+    const { config } = state.boot;
+    document.documentElement.dataset.theme = config.theme || "midnight";
+    state.showAll = Boolean(config.show_seed_clusters);
+    render();
+    if (!config.wizard_done && !state.wizardShown && (!state.demo || params.has("wizard"))) {
       state.wizardShown = true;
       openWizard(1);
     }
-  } catch (err) {
-    toast(err.message || String(err), "bad");
+  } catch (error) {
+    toast(error.message || String(error), "bad");
   }
 }
 
 async function poll() {
-  if (!state.boot || state.busy) return;
+  if (!state.boot || state.busy || document.hidden) return;
   try {
     const data = await call("poll");
-    state.boot.state = data.state;
-    state.boot.game = data.game;
-    state.boot.elevated = data.elevated;
-    state.boot.driver = data.driver;
-    state.boot.driver_error = data.driver_error;
-    if (data.firewall) state.boot.firewall = data.firewall;
-    state.boot.summary = data.summary;
-    state.boot.matches = data.matches;
-    state.boot.regions = data.regions;
-    state.boot.capture = data.capture;
-    if (data.catalog_update) {
-      const previous = state.boot.catalog_update || {};
-      state.boot.catalog_update = data.catalog_update;
-      if (previous.running && !data.catalog_update.running) {
-        const ok = (data.catalog_update.report || []).some((entry) => entry.ok);
-        toast(data.catalog_update.message, ok ? "ok" : "bad");
-        refresh();
-      }
+    if (state.busy) return;
+    const { catalog_update: catalog = {}, update = {} } = state.boot;
+    Object.assign(state.boot, data);
+    if (catalog.running && !data.catalog_update.running) {
+      const reached = (data.catalog_update.report || []).some((entry) => entry.ok);
+      toast(data.catalog_update.message, reached ? "" : "bad");
+      return refresh();
     }
-    if (data.update) {
-      const previous = state.boot.update || {};
-      state.boot.update = data.update;
-      if (previous.checking && !data.update.checking && data.update.manual) {
-        if (data.update.error) toast(data.update.error, "bad");
-        else if (data.update.available) toast(`Version ${data.update.version} is available.`, "ok");
-        else if (data.update.checked) toast("You are running the latest version.", "ok");
-      }
-      if (state.updatePendingCheck && data.update.checked && !data.update.checking) {
-        state.updatePendingCheck = false;
-        if (data.update.error) toast(data.update.error, "bad");
-        else if (data.update.available) toast(`Version ${data.update.version} is available.`, "ok");
-        else toast("You are running the latest version.", "ok");
-      }
-      if (data.update.downloaded && state.updateAutoInstall && !state.updateInstallStarted) {
-        state.updateInstallStarted = true;
-        const result = await call("install_update");
-        if (!result.ok) {
-          state.updateAutoInstall = false;
-          state.updateInstallStarted = false;
-          toast(result.error || "Could not start the installer.", "bad");
-        } else {
-          toast("Installing update. The app will restart.", "ok");
-        }
-      }
-    }
-    renderChrome(state.boot);
-    if (state.screen === "dashboard") renderDashboard(state.boot);
-    if (state.screen === "regions") {
-      renderRegions();
-      if (data.state.current) renderMap();
-    }
-    if (state.screen === "rules") renderPolicyFacts();
-    if (state.screen === "diagnostics") renderSettings();
-    if (state.screen === "settings") renderUpdateFields(state.boot);
-  } catch (err) {
-    /* polling errors are transient during shutdown */
+    await followUpdate(update, data.update);
+    renderFrame();
+    // The server list only changes on request; rebuilding it would lose the scroll position.
+    if (state.screen !== "servers") RENDER[state.screen]();
+  } catch {
+    /* The bridge goes away before the page does when the app quits. */
   }
+}
+
+async function followUpdate(before, now) {
+  if (state.updateChecking && !now.checking && (now.checked || now.error)) {
+    state.updateChecking = false;
+    if (now.error) toast(now.error, "bad");
+    else toast(now.available ? `Version ${now.version} is available.` : "You have the latest version.");
+  }
+  if (!now.downloading && !now.downloaded && (before.downloading || (state.updateRequested && now.error))) {
+    state.updateRequested = false;
+    toast(now.error || "The update could not be downloaded.", "bad");
+  }
+  if (now.downloaded && state.updateRequested) {
+    state.updateRequested = false;
+    await installUpdate();
+  }
+}
+
+async function installUpdate() {
+  const result = await call("install_update");
+  if (!result.ok) toast(failure(result, "The installer could not start."), "bad");
 }
 
 async function beginUpdate() {
-  const u = state.boot.update || {};
-  if (!u.available) return;
-  const ok = await confirmDialog(
-    `Install COD Ping King ${u.version}?`,
-    "The app will close, install the update, and reopen. Your settings, policy and catalog stay where they are.",
-    "Install"
-  );
-  if (!ok) return;
-  state.updateAutoInstall = true;
-  state.updateInstallStarted = false;
-  if (u.downloaded) {
-    state.updateInstallStarted = true;
-    const result = await call("install_update");
-    if (!result.ok) {
-      state.updateAutoInstall = false;
-      state.updateInstallStarted = false;
-      toast(result.error || "Could not start the installer.", "bad");
-    } else {
-      toast("Installing update. The app will restart.", "ok");
-    }
-    return;
-  }
+  const { update } = state.boot;
+  if (!update.available) return;
+  if (!await ask(`Install version ${update.version}?`, "The app closes, updates and opens again. Your regions, rules and match history stay.", "Install")) return;
+  if (update.downloaded) return installUpdate();
   const result = await call("download_update");
-  if (!result.ok) {
-    state.updateAutoInstall = false;
-    toast(result.error || "Could not download the update.", "bad");
-    return;
-  }
-  toast(`Downloading version ${u.version}.`, "ok");
-  renderSettings();
-  renderUpdateBanner(state.boot);
+  if (!result.ok) return toast(failure(result, "The update could not be downloaded."), "bad");
+  state.updateRequested = true;
+  poll();
 }
 
-async function mutate(promise, successMessage) {
+async function mutate(promise, message) {
   state.busy = true;
   try {
     const result = await promise;
-    if (result && result.ok === false) {
-      toast((result.errors && result.errors.join("; ")) || result.error || "Change rejected", "bad");
-      // Put the control back in line with the stored setting; the change never
-      // reached the backend.
-      await refresh();
-      return false;
-    }
-    if (result && result.warnings && result.warnings.length) {
-      toast(result.warnings.join(" "), "bad");
-    }
-    if (successMessage) toast(successMessage, "ok");
+    const ok = !(result && result.ok === false);
+    if (!ok) toast(failure(result, "That change was not accepted."), "bad");
+    else if ((result.warnings || []).length) toast(result.warnings.join(" "), "bad");
+    else toast(message);
     await refresh();
-    return result || {};
-  } catch (err) {
-    toast(err.message || String(err), "bad");
+    return ok ? result || {} : false;
+  } catch (error) {
+    toast(error.message || String(error), "bad");
     return false;
   } finally {
     state.busy = false;
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* First run wizard                                                   */
-/* ------------------------------------------------------------------ */
+const setFiltering = (value) => mutate(call("set_filtering", value), value ? "Filtering is on" : "Filtering is off");
 
-function openWizard(step) {
-  const modal = $("#modal");
-  const box = $(".modal");
-  const boot = state.boot;
-  const steps = {
-    1: {
-      title: "Set up filtering",
-      body: `<p>COD Ping King drops game traffic to servers outside the regions you allow.</p>
-        <ul class="wizard-list">
-          <li><strong>Game</strong><span>${boot.game ? `${esc(boot.game.name)} detected` : "Not running yet"}</span></li>
-          <li><strong>Administrator</strong><span>${boot.elevated ? "Yes, filtering available" : "No, restart as administrator to filter"}</span></li>
-          <li><strong>Catalog</strong><span>${(boot.stats.ranges || 0).toLocaleString()} known ranges</span></li>
-        </ul>
-        <p class="hint">Nothing is blocked until you choose regions.</p>`,
+/* ---------- setup ---------- */
+
+function recommended() {
+  const { boot } = state;
+  const measured = (boot.regions || []).filter((r) => r.avg_rtt_ms && r.avg_rtt_ms <= RECOMMENDED_MS)
+    .sort((a, b) => a.avg_rtt_ms - b.avg_rtt_ms);
+  if (measured.length) return { text: `These regions gave you ${RECOMMENDED_MS} ms or less.`, regions: measured };
+  const home = homeOf(boot);
+  if ((boot.policy_home || {}).hidden) return { text: "There are no pings to go by yet, so the six regions closest to you are used.", regions: [] };
+  if (!home) return { text: "There are no pings to go by yet, so these are the six regions with the most servers.", regions: (boot.regions || []).slice().sort((a, b) => b.server_count - a.server_count).slice(0, 6) };
+  const rad = Math.PI / 180;
+  const distance = (r) => Math.acos(Math.min(1, Math.sin(r.lat * rad) * Math.sin(home.lat * rad)
+    + Math.cos(r.lat * rad) * Math.cos(home.lat * rad) * Math.cos((r.lon - home.lon) * rad)));
+  return { text: "There are no pings to go by yet, so these are the six regions closest to you.", regions: (boot.regions || []).slice().sort((a, b) => distance(a) - distance(b)).slice(0, 6) };
+}
+
+function openWizard(step, error = "") {
+  const { boot } = state;
+  const home = boot.policy_home || {};
+  const known = homeOf(boot) || home.hidden;
+  const rows = (list) => `<dl class="kv">${list.map(([name, value]) => `<dt>${esc(name)}</dt><dd>${value}</dd>`).join("")}</dl>`;
+  let page;
+  if (step === 1) {
+    page = {
+      title: "Choose where you play",
+      body: `<p>COD Ping King keeps Call of Duty off servers in regions you don't allow.</p>${rows([
+        ["Game", boot.game ? `<span class="good">${esc(boot.game)} is running</span>` : "Not running, you can start it later"],
+        ["Administrator", boot.elevated ? '<span class="good">Yes</span>' : '<span class="poor">No, servers can\'t be blocked</span>'],
+        ["Known server ranges", count((boot.stats || {}).ranges)],
+      ])}`,
       next: "Continue",
-    },
-    2: {
-      title: "Where are you playing from?",
-      body: `<p>Your location is used for the radius option and for sorting regions by ping. It is stored only in the local policy file.</p>
-        <div class="wizard-home" id="wizard-home">${$("#home-label").textContent}</div>
-        <p class="hint">You can also double-click the map later to move it.</p>`,
-      next: "Detect location",
-      action: "detect",
-    },
-    3: {
-      title: "Choose your regions",
-      body: `<p>Recommended picks every region measured under 40 ms. You can fine-tune this at any time on the Regions page.</p>
-        <ul class="wizard-list" id="wizard-regions">
-          ${(boot.regions || []).filter((r) => r.avg_rtt_ms && r.avg_rtt_ms <= 40).slice(0, 6).map((r) => `<li><strong>${esc(r.label)}</strong><span>${r.avg_rtt_ms} ms</span></li>`).join("") || "<li><strong>No ping data yet</strong><span>Play one match first</span></li>"}
-        </ul>`,
-      next: "Use recommended",
-      action: "recommend",
-    },
-  };
-  const content = steps[step];
-  box.innerHTML = `
-    <div class="wizard-progress" role="img" aria-label="Step ${step} of 3">
-      ${[1, 2, 3].map((n) => `<span class="${n <= step ? "on" : ""}"></span>`).join("")}
-    </div>
-    <h2 id="modal-title">${content.title}</h2>
-    <div class="modal-text">${content.body}</div>
-    <div class="modal-actions">
-      ${step > 1 ? '<button class="btn" data-wiz="back">Back</button>' : '<button class="btn" data-wiz="skip">Skip</button>'}
-      <button class="btn btn-primary" data-wiz="next">${content.next}</button>
-    </div>`;
-  modal.hidden = false;
+      skip: "Skip setup",
+    };
+  } else if (step === 2) {
+    page = {
+      title: "Where are you?",
+      body: `<p>Used to find the regions closest to you. Detecting it sends your IP address to an online location service.</p>${rows([["Home", esc(homeName())]])}`,
+      next: known ? "Continue" : "Detect location",
+      skip: known ? "" : "Skip this step",
+    };
+  } else {
+    const choice = recommended();
+    page = {
+      title: "Recommended for you",
+      body: `<p>${choice.text} All other regions will be blocked. You can change this at any time.</p>${rows(choice.regions.slice(0, 6)
+        .map((r) => [place(r.label, r.country), ping(r.avg_rtt_ms)]).concat(choice.regions.length > 6 ? [[`${choice.regions.length - 6} more`, ""]] : []))}`,
+      next: "Allow these regions",
+      skip: "I'll pick my own",
+    };
+  }
 
-  const skipBtn = box.querySelector('[data-wiz="skip"]');
-  if (skipBtn) skipBtn.onclick = () => finishWizard();
-  const backBtn = box.querySelector('[data-wiz="back"]');
-  if (backBtn) backBtn.onclick = () => openWizard(step - 1);
-  box.querySelector('[data-wiz="next"]').onclick = async () => {
-    if (content.action === "detect") {
+  const dialog = $("#wizard");
+  dialog.innerHTML = `<div class="steps" role="img" aria-label="Step ${step} of 3">${[1, 2, 3].map((n) => `<span class="${n <= step ? "on" : ""}"></span>`).join("")}</div>
+    <h2 id="wizard-title">${page.title}</h2>${page.body}${error ? `<p class="error">${esc(error)}</p>` : ""}
+    <div class="dialog-foot">
+      ${page.skip ? `<button class="btn btn-ghost" data-wiz="skip">${page.skip}</button>` : ""}
+      ${step > 1 ? '<button class="btn" data-wiz="back">Back</button>' : ""}
+      <button class="btn btn-primary" data-wiz="next" autofocus>${page.next}</button>
+    </div>`;
+  if (!dialog.open) dialog.showModal();
+  const button = (name) => dialog.querySelector(`[data-wiz="${name}"]`);
+  button("next").focus();
+  if (button("back")) button("back").onclick = () => openWizard(step - 1);
+  if (button("skip")) button("skip").onclick = async () => {
+    if (step === 2) return openWizard(3);
+    await closeWizard();
+    if (step === 3) nav("regions");
+  };
+  button("next").onclick = async () => {
+    if (step === 1) return openWizard(2);
+    if (step === 2) {
+      if (known) return openWizard(3);
+      button("next").disabled = true;
+      setText('[data-wiz="next"]', "Looking");
       const result = await call("detect_home");
-      if (!result.ok) {
-        toast(result.error || "Location lookup failed. Pick a point on the map instead.", "bad");
-        return;
-      }
-      toast("Location set", "ok");
+      if (!result.ok) return openWizard(2, "Your location could not be found. You can set it on the Regions map later.");
+      state.view = null;
       await refresh();
-      openWizard(3);
-      return;
+      return openWizard(2);
     }
-    if (content.action === "recommend") {
-      await call("apply_recommended", 40);
-      await refresh();
-      finishWizard();
-      return;
-    }
-    openWizard(step + 1);
+    button("next").disabled = true;
+    const result = await call("apply_recommended", RECOMMENDED_MS);
+    if (result.ok === false) return openWizard(3, failure(result, "The regions could not be saved."));
+    await closeWizard();
+    toast("You're set. Filtering is on for your regions.");
   };
 }
 
-async function finishWizard() {
-  $("#modal").hidden = true;
+async function closeWizard() {
+  $("#wizard").close();
   await call("set_setting", "wizard_done", true);
   await refresh();
-  toast("Setup complete. Filtering is ready.", "ok");
 }
 
-function rebuildModal() {
-  $(".modal").innerHTML = `
-    <h2 id="modal-title">Confirm</h2>
-    <p id="modal-text"></p>
-    <div class="modal-actions">
-      <button class="btn" id="modal-cancel">Cancel</button>
-      <button class="btn btn-primary" id="modal-confirm">Confirm</button>
-    </div>`;
+/* ---------- events ---------- */
+
+function segment(selector, handler) {
+  on(selector, "click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    setSegment(selector, button.dataset.value);
+    handler(button.dataset.value);
+  });
 }
 
-/* ------------------------------------------------------------------ */
-/* Events                                                             */
-/* ------------------------------------------------------------------ */
+function setting(selector, key, message = () => "") {
+  on(selector, "change", (event) => mutate(call("set_setting", key, event.target.checked), message(event.target.checked)));
+}
 
-function bindEvents() {
-  $$(".nav-item").forEach((el) => el.addEventListener("click", () => nav(el.dataset.screen)));
+async function save(method, ...args) {
+  const result = await call(method, ...args);
+  toast(result.ok ? `Saved to ${result.path}` : failure(result, "The file could not be saved."), result.ok ? "" : "bad");
+}
+
+function bindFrame() {
+  on(".nav", "click", (event) => {
+    const item = event.target.closest(".nav-item");
+    if (item) nav(item.dataset.screen);
+  });
   $$("[data-go]").forEach((el) => el.addEventListener("click", () => nav(el.dataset.go)));
+  on("#power-switch", "change", (event) => setFiltering(event.target.checked));
+  on("#rail-update", "click", beginUpdate);
+  on("#notices", "click", (event) => {
+    const button = event.target.closest("[data-notice]");
+    if (button) NOTICE_ACTIONS[button.dataset.notice]();
+  });
+  on("#confirm-yes", "click", () => $("#confirm").close("yes"));
+  on("#confirm-no", "click", () => $("#confirm").close());
+  // Escape closes the setup for now; the notice offers it again.
+  on("#wizard", "close", () => renderNotices());
 
-  $("#filter-toggle").addEventListener("click", () => {
-    const next = !state.boot.state.filtering;
-    mutate(call("set_filtering", next), next ? "Filtering resumed" : "Filtering paused");
-  });
-  $("#rail-pause").addEventListener("click", () => $("#filter-toggle").click());
-
-  $("#elevate-btn").addEventListener("click", async () => {
-    const result = await call("relaunch_admin");
-    if (!result.ok) toast(result.error || "Could not request elevation", "bad");
-  });
-
-  $("#cancel-dismiss").addEventListener("click", () => {
-    state.cancelDismissed = true;
-    $("#cancel-banner").hidden = true;
-  });
-
-  $("#loop-allow").addEventListener("click", () => {
-    if (!state.loopRegionKey) return;
-    state.loopDismissed = true;
-    mutate(call("set_region_blocked", state.loopRegionKey, false), "Region allowed");
-  });
-  $("#loop-pause").addEventListener("click", () => {
-    state.loopDismissed = true;
-    mutate(call("set_filtering", false), "Filtering paused");
-  });
-  $("#loop-dismiss").addEventListener("click", () => {
-    state.loopDismissed = true;
-    $("#loop-banner").hidden = true;
-  });
-
-  $("#allow-region-btn").addEventListener("click", () => {
-    if (!state.currentRegionKey) return;
-    mutate(call("set_region_blocked", state.currentRegionKey, false), "Region allowed");
-  });
-  $("#deny-region-btn").addEventListener("click", () => {
-    if (!state.currentRegionKey) return;
-    mutate(call("set_region_blocked", state.currentRegionKey, true), "Region blocked");
-  });
-
-  $("#export-dash").addEventListener("click", async () => {
-    const result = await call("export_csv");
-    toast(result.ok ? `Exported to ${result.path}` : result.error || "Export failed", result.ok ? "ok" : "bad");
-  });
-
-  $("#matches-table").addEventListener("click", async (e) => {
-    const btn = e.target.closest(".match-block");
-    if (!btn) return;
-    const ip = btn.dataset.ip;
-    const blocked = btn.dataset.blocked === "1";
-    const result = await mutate(call("block_server", ip, !blocked), "");
-    if (result) {
-      toast(blocked ? `Unblocked ${ip}` : `Blocked ${result.cidr || ip} for future matches`, "ok");
+  document.addEventListener("visibilitychange", poll);
+  document.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || event.altKey || event.metaKey || $("dialog[open]")) return;
+    const screen = Object.keys(SCREENS)[Number(event.key) - 1];
+    if (screen) {
+      event.preventDefault();
+      nav(screen);
+    } else if (event.key.toLowerCase() === "f") {
+      const search = { regions: "#region-search", servers: "#server-search" }[state.screen];
+      if (!search) return;
+      event.preventDefault();
+      $(search).select();
     }
   });
+}
 
-  // regions
-  $("#region-search").addEventListener("input", (e) => {
-    state.regionQuery = e.target.value;
+function bindDashboard() {
+  on("#hero-action", "click", () => {
+    const { current } = state.boot.state;
+    if (!current) return;
+    mutate(call("set_region_blocked", current.region_key, current.allowed), `${current.region || "Region"} ${current.allowed ? "blocked" : "allowed"}`);
+  });
+  on("#matches-table", "click", (event) => {
+    const button = event.target.closest("[data-ip]");
+    if (!button) return;
+    const block = !button.dataset.blocked;
+    mutate(call("block_server", button.dataset.ip, block), block ? "Server blocked" : "Server unblocked");
+  });
+}
+
+function bindRegions() {
+  bindMap();
+  on("#region-search", "input", (event) => {
+    state.region.query = event.target.value;
     renderRegions();
   });
-  $$("#region-filter button").forEach((btn) => btn.addEventListener("click", () => {
-    $$("#region-filter button").forEach((b) => b.classList.toggle("is-active", b === btn));
-    state.regionMode = btn.dataset.mode;
+  segment("#region-filter", (value) => {
+    state.region.filter = value;
     renderRegions();
-  }));
-  $("#region-list").addEventListener("change", async (event) => {
-    const target = event.target;
-    const blocklist = (state.boot.summary || {}).mode === "blocklist";
-    if (target.dataset.region) {
-      const key = target.dataset.region;
-      const next = target.checked;
-      state.regionPending[key] = next;
-      renderRegions();
-      try {
-        if (blocklist) await call("set_region_blocked", key, !next);
-        else await call("set_regions", [key], next);
-        await refresh();
-      } finally {
-        delete state.regionPending[key];
-        renderRegions();
-      }
-    } else if (target.dataset.group) {
-      const keys = visibleRegions().filter((r) => r.country_code === target.dataset.group).map((r) => r.key);
-      for (const key of keys) state.regionPending[key] = target.checked;
-      renderRegions();
-      try {
-        if (blocklist) {
-          await call("set_regions_blocked", keys, !target.checked);
-        } else {
-          await call("set_regions", keys, target.checked);
-        }
-        await refresh();
-      } finally {
-        for (const key of keys) delete state.regionPending[key];
-        renderRegions();
-      }
+  });
+  on("#region-list", "change", ({ target }) => {
+    const keys = target.dataset.region
+      ? [target.dataset.region]
+      : visibleRegions().filter((r) => r.country_code === target.dataset.group).map((r) => r.key);
+    setRegions(keys, target.checked);
+  });
+  on("#recommend-regions", "click", async () => {
+    const { text, regions } = recommended();
+    const names = regions.slice(0, 6).map((r) => r.label).join(", ") + (regions.length > 6 ? ` and ${regions.length - 6} more` : "");
+    if (await ask("Use the recommended regions?", `${text} They replace your current choice${names ? `: ${names}` : ""}. Servers anywhere else or in an unknown place are blocked.`, "Use them")) {
+      mutate(call("apply_recommended", RECOMMENDED_MS), "Recommended regions are on");
     }
   });
-  $("#region-list").addEventListener("click", (event) => {
-    const cluster = event.target.closest("[data-region]");
-    if (cluster && state.screen === "regions") {
-      const key = cluster.dataset.region;
-      const row = $(`.region-row input[data-region="${CSS.escape(key)}"]`);
-      if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  on("#select-visible", "click", () => setRegions(visibleRegions().map((r) => r.key), true));
+  on("#clear-regions", "click", async () => {
+    if (blocklist()) return mutate(call("clear_blocked_regions"), "All regions unblocked");
+    if (await ask("Clear all regions?", "Only servers allowed by your radius or rules file stay on.", "Clear", true)) {
+      mutate(call("set_regions", (state.boot.regions || []).map((r) => r.key), false), "Regions cleared");
     }
   });
-  $("#select-visible").addEventListener("click", () => {
-    const keys = visibleRegions().map((r) => r.key);
-    if ((state.boot.summary || {}).mode === "blocklist") {
-      mutate(call("set_regions_blocked", keys, false), "Visible regions unblocked");
-    } else {
-      mutate(call("set_regions", keys, true), "Visible regions allowed");
-    }
+  on("#detect-home", "click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    state.view = null;
+    await mutate(call("detect_home"), "Home updated");
+    button.disabled = false;
   });
-  $("#clear-regions").addEventListener("click", async () => {
-    const blocklist = (state.boot.summary || {}).mode === "blocklist";
-    const ok = await confirmDialog(
-      blocklist ? "Clear the blocklist?" : "Clear the allowlist?",
-      blocklist ? "All regions become allowed until you block one again." : "Every located server will be blocked until you pick regions again.",
-      "Clear",
-    );
-    if (!ok) return;
-    if (blocklist) {
-      mutate(call("clear_blocked_regions"), "Blocklist cleared");
-    } else {
-      const keys = (state.boot.regions || []).map((r) => r.key);
-      mutate(call("set_regions", keys, false), "Allowlist cleared");
-    }
+  on("#clear-home", "click", async () => {
+    if (await ask("Clear your home?", "This also turns off the area around it.", "Clear", true)) mutate(call("clear_home"), "Home cleared");
   });
-  $("#recommend-regions").addEventListener("click", () => mutate(call("apply_recommended", 40), "Recommended regions applied"));
-  $("#detect-home").addEventListener("click", async () => {
-    const result = await call("detect_home");
-    if (!result.ok) return toast(result.error || "Location lookup failed", "bad");
-    toast("Home location updated", "ok");
-    state.mapView = null;
-    await refresh();
-  });
-  $("#clear-home").addEventListener("click", async () => {
-    const ok = await confirmDialog(
-      "Reset home location?",
-      "The radius allowlist will be turned off. You can detect your location again at any time.",
-      "Reset"
-    );
-    if (!ok) return;
-    await call("clear_home");
-    state.mapView = null;
-    await refresh();
-    toast("Home location cleared", "ok");
-  });
-  $("#radius").addEventListener("change", async (event) => {
+  on("#radius", "input", (event) => showRadius(Number(event.target.value)));
+  on("#radius", "change", (event) => {
     const value = Number(event.target.value);
-    const home = (state.boot && state.boot.policy_home) || {};
-    if (value > 0 && typeof home.lat !== "number") {
-      toast("Finding your location for the radius", "ok");
-      const result = await call("detect_home");
-      if (!result.ok) {
-        event.target.value = "0";
-        $("#radius-value").textContent = "Off";
-        toast(result.error || "Set your home location before using a radius", "bad");
-        return;
-      }
-      await refresh();
-      if (result.home && typeof result.home.lat === "number") {
-        state.mapView = { span: 130, lat: result.home.lat, lon: result.home.lon };
-        renderMap();
-      }
+    if (value && !state.boot.config.streamer_mode && !homeOf(state.boot)) {
+      toast("Set your home first.", "bad");
+      return showRadius(Number(event.target.value = "0"));
     }
-    mutate(call("set_radius", value), value ? "Radius allowlist applied" : "Radius allowlist off");
+    mutate(call("set_radius", value));
   });
-  $("#radius").addEventListener("input", (event) => {
-    const value = Number(event.target.value);
-    $("#radius-value").textContent = value ? `${value} km` : "Off";
-  });
-  $("#show-seed").addEventListener("change", async (event) => {
-    state.showSeed = event.target.checked;
-    await call("set_setting", "show_seed_clusters", state.showSeed);
+  on("#show-seed", "change", (event) => {
+    state.showAll = event.target.checked;
     renderMap();
+    call("set_setting", "show_seed_clusters", state.showAll);
   });
-  $("#map-zoom-in").addEventListener("click", () => zoomMap(0.7));
-  $("#map-zoom-out").addEventListener("click", () => zoomMap(1 / 0.7));
-  $("#map-home").addEventListener("click", focusHome);
-  $("#map-world").addEventListener("click", () => {
-    state.mapView = { span: 360, lat: 0, lon: 0 };
-    renderMap();
-  });
-  const mapEl = $("#map");
-  mapEl.addEventListener("wheel", (event) => {
-    event.preventDefault();
-    const rect = mapEl.getBoundingClientRect();
-    const anchor = {
-      x: ((event.clientX - rect.left) / rect.width) * VIEW_W,
-      y: ((event.clientY - rect.top) / rect.height) * VIEW_H,
-    };
-    zoomMap(event.deltaY > 0 ? 1.25 : 0.8, anchor);
-  }, { passive: false });
+}
 
-  let drag = null;
-  mapEl.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    drag = { x: event.clientX, y: event.clientY, lon: mapView().lon, lat: mapView().lat, moved: false };
-    mapEl.setPointerCapture(event.pointerId);
-    mapEl.classList.add("is-dragging");
+function bindServers() {
+  const top = () => { $("#servers-table").parentElement.scrollTop = 0; };
+  let timer;
+  on("#server-search", "input", (event) => {
+    state.server.query = event.target.value;
+    clearTimeout(timer);
+    timer = setTimeout(() => { top(); renderServers(); }, 120);
   });
-  mapEl.addEventListener("pointermove", (event) => {
-    if (!drag) return;
-    const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-    drag.moved = true;
-    const view = mapView();
-    const k = (VIEW_W / MAP_W) * (360 / view.span);
-    view.lon = drag.lon - (dx / (MAP_W * k)) * 360;
-    view.lat = inverseMercatorY(mercatorY(drag.lat) - dy / k);
-    state.mapView = clampView(view);
-    renderMap();
-  });
-  const endDrag = () => {
-    if (!drag) return;
-    drag = null;
-    mapEl.classList.remove("is-dragging");
-  };
-  mapEl.addEventListener("pointerup", endDrag);
-  mapEl.addEventListener("pointercancel", endDrag);
-  mapEl.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-    setHomeAt(event);
-  });
-
-  // servers
-  $("#server-search").addEventListener("input", (e) => {
-    state.serverQuery = e.target.value;
+  segment("#server-filter", (value) => {
+    state.server.filter = value;
+    top();
     renderServers();
   });
-  $$("#server-chips .chip").forEach((btn) => btn.addEventListener("click", () => {
-    $$("#server-chips .chip").forEach((b) => b.classList.toggle("is-active", b === btn));
-    state.serverVerdict = btn.dataset.verdict;
+  segment("#server-tabs", (value) => {
+    state.server.tab = value;
     renderServers();
-  }));
-  $$("#servers-table th[data-sort]").forEach((th) => th.addEventListener("click", () => {
-    const key = th.dataset.sort;
-    state.serverSort = { key, asc: state.serverSort.key === key ? !state.serverSort.asc : false };
+  });
+  on("#servers-table thead", "click", (event) => {
+    const { sort } = (event.target.closest("[data-sort]") || {}).dataset || {};
+    if (!sort) return;
+    const view = state.server;
+    // Names and pings are most useful from the low end, traffic from the high end.
+    view.descending = view.sort === sort ? !view.descending : sort === "bytes";
+    view.sort = sort;
+    top();
     renderServers();
-  }));
+  });
+  on("#hosts-table", "click", (event) => {
+    const button = event.target.closest("[data-host] button");
+    if (!button) return;
+    const { host } = button.parentElement.dataset;
+    mutate(call("set_provider_rule", host, button.dataset.value));
+  });
+  on("#export-catalog", "click", () => save("export_csv"));
+}
 
-  // rules
-  let validateTimer;
-  $("#policy-editor").addEventListener("input", () => {
+function bindRules() {
+  let timer;
+  on("#policy-editor", "input", () => {
     state.policyDirty = true;
-    $("#policy-state").textContent = "Unsaved";
-    $("#policy-state").className = "tag warn";
-    $("#policy-hint").textContent = "Checking...";
-    clearTimeout(validateTimer);
-    validateTimer = setTimeout(async () => {
-      const text = $("#policy-editor").value;
-      const result = await call("validate_policy", text);
-      const errors = (result.errors || []).concat(result.warnings || []);
-      $("#policy-state").textContent = result.ok ? (errors.length ? "Warning" : "Valid") : "Error";
-      $("#policy-state").className = `tag ${result.ok ? (errors.length ? "warn" : "ok") : "bad"}`;
-      $("#policy-editor").classList.toggle("invalid", !result.ok);
-      $("#policy-hint").textContent = errors[0] || "Changes apply when you save.";
-    }, 350);
+    $("#policy-save").disabled = $("#policy-revert").disabled = false;
+    setPolicyState("Not saved", "warn");
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const result = await call("validate_policy", $("#policy-editor").value);
+      if (!state.policyDirty) return;
+      if (result.ok) setPolicyState("Not saved", "warn", (result.warnings || [])[0]);
+      else setPolicyState("Has errors", "bad", (result.errors || [])[0]);
+    }, 300);
   });
-  $("#policy-save").addEventListener("click", async () => {
+  on("#policy-save", "click", async () => {
+    clearTimeout(timer);
     const result = await call("save_policy", $("#policy-editor").value);
-    if (!result.ok) {
-      $("#policy-state").textContent = "Rejected";
-      $("#policy-state").className = "tag bad";
-      $("#policy-editor").classList.add("invalid");
-      $("#policy-hint").textContent = (result.errors || []).join("; ");
-      return;
-    }
-    state.policyDirty = false;
-    $("#policy-editor").classList.remove("invalid");
-    toast("Policy saved", "ok");
-    await refresh();
-    loadPolicyEditor();
-  });
-  $("#policy-revert").addEventListener("click", async () => {
+    if (!result.ok) return setPolicyState("Has errors", "bad", failure(result, "The rules could not be saved."));
     state.policyDirty = false;
     await refresh();
-    loadPolicyEditor();
-    toast("Reverted to saved policy");
+    toast((result.warnings || []).join(" ") || "Rules saved");
   });
-
-  // settings
-  $("#set-startup").addEventListener("change", (e) => mutate(call("set_setting", "start_with_windows", e.target.checked), "Startup preference saved"));
-  $("#set-autofilter").addEventListener("change", (e) => mutate(call("set_setting", "filtering", e.target.checked), "Startup filtering saved"));
-  $("#set-autoupdate").addEventListener("change", (e) => mutate(call("set_setting", "check_updates", e.target.checked), e.target.checked ? "Update checks on" : "Update checks off"));
-  $("#check-updates").addEventListener("click", async () => {
-    state.updatePendingCheck = true;
-    const result = await call("check_updates");
-    if (!result.ok) {
-      state.updatePendingCheck = false;
-      toast(result.error || "Could not check for updates.", "bad");
-      return;
-    }
-    toast("Checking for updates.", "ok");
-    renderSettings();
-  });
-  $("#update-later").addEventListener("click", () => {
-    state.updateDismissed = true;
-    renderUpdateBanner(state.boot);
-  });
-  $("#update-install").addEventListener("click", beginUpdate);
-  $("#install-update").addEventListener("click", beginUpdate);
-  $("#set-geo").addEventListener("change", (e) => mutate(call("set_setting", "auto_geolocate", e.target.checked), "Catalog lookups updated"));
-  $("#set-tray").addEventListener("change", (e) => mutate(call("set_setting", "minimize_to_tray", e.target.checked), e.target.checked ? "Close will minimize to tray" : "Close will quit the app"));
-  $("#set-streamer").addEventListener("change", async (e) => {
-    const on = e.target.checked;
-    state.mapView = null;
-    await mutate(call("set_setting", "streamer_mode", on), on ? "Streamer mode on. Details are hidden." : "Streamer mode off. Details are visible.");
-  });
-  $("#set-theme").addEventListener("change", async (e) => {
-    applyTheme(e.target.value);
-    await mutate(call("set_theme", e.target.value), "");
-  });
-  $("#set-unknown").addEventListener("change", (e) => mutate(call("set_unknown", e.target.value), "Unknown endpoint rule saved"));
-  $("#providers-table").addEventListener("change", (e) => {
-    const select = e.target.closest(".provider-rule");
-    if (!select) return;
-    const provider = select.dataset.provider || "";
-    const rule = select.value;
-    const message = rule === "deny" ? `${provider} blocked`
-      : rule === "allow" ? `${provider} allowed only` : `No provider rule for ${provider}`;
-    mutate(call("set_provider_rule", provider, rule), message);
-  });
-  $("#reset-filtering").addEventListener("click", async () => {
-    const ok = await confirmDialog(
-      "Reset filtering options?",
-      "Unclassified endpoints return to the default for your mode. Regions and provider rules are not touched.",
-      "Reset"
-    );
-    if (!ok) return;
-    const unknown = boot.summary && boot.summary.mode === "allowlist" ? "deny" : "allow";
-    await call("set_unknown", unknown);
-    await refresh();
-    toast("Filtering options reset", "ok");
-  });
-  $("#export-diag").addEventListener("click", async () => {
-    const result = await call("export_diagnostics", diagnosticsText());
-    toast(result.ok ? `Diagnostics saved to ${result.path}` : result.error || "Export failed", result.ok ? "ok" : "bad");
-  });
-  $("#update-catalog").addEventListener("click", async () => {
-    const result = await call("update_catalog");
-    if (!result.ok) {
-      toast(result.error || "Update already running", "bad");
-      return;
-    }
-    state.boot.catalog_update = { running: true, message: "Downloading public server lists...", report: [] };
-    renderSettings();
-  });
-  $("#export-catalog").addEventListener("click", async () => {
-    const result = await call("export_csv");
-    toast(result.ok ? `Exported to ${result.path}` : result.error || "Export failed", result.ok ? "ok" : "bad");
-  });
-  $("#export-discovered").addEventListener("click", async () => {
-    const result = await call("export_discovered");
-    toast(result.ok ? `Exported ${result.count} ranges to ${result.path}` : result.error || "Export failed", result.ok ? "ok" : "bad");
-  });
-  $("#open-folder").addEventListener("click", () => call("open_folder", "policy"));
-  $("#reset-catalog").addEventListener("click", async () => {
-    const ok = await confirmDialog("Reset the catalog?", "All observed servers, locations and match history will be deleted. The policy file is kept.", "Reset");
-    if (!ok) return;
-    mutate(call("reset_catalog"), "Catalog reset");
-  });
-
-  $("#setup-btn").addEventListener("click", () => openWizard());
-  $("#export-policy").addEventListener("click", async () => {
-    const result = await call("export_policy");
-    toast(result.ok ? `Policy exported to ${result.path}` : result.error || "Export failed", result.ok ? "ok" : "bad");
-  });
-  $("#import-policy").addEventListener("click", () => $("#import-policy-file").click());
-  $("#import-policy-file").addEventListener("change", async (event) => {
-    const file = event.target.files && event.target.files[0];
-    event.target.value = "";
-    if (!file) return;
-    const text = await file.text();
-    const ok = await confirmDialog(
-      "Replace your policy?",
-      `Import rules from ${file.name}? Your current regions, radius and rules will be replaced.`,
-      "Import"
-    );
-    if (!ok) return;
-    mutate(call("save_policy", text), "Policy imported");
-  });
-  $("#copy-diag").addEventListener("click", async () => {
-    const ok = await copyText(diagnosticsText());
-    toast(ok ? "Diagnostics copied" : "Could not access the clipboard", ok ? "ok" : "bad");
-  });
-  $("#open-log").addEventListener("click", () => call("open_folder", "log"));
-  $("#copy-log").addEventListener("click", async () => {
-    const result = await call("read_log");
-    if (!result.ok) {
-      toast(result.error || "Could not read the log", "bad");
-      return;
-    }
-    const ok = await copyText(result.text);
-    toast(ok ? "Log copied" : "Could not access the clipboard", ok ? "ok" : "bad");
-  });
-
-  $("#driver-retry").addEventListener("click", async () => {
-    const result = await call("restart_capture");
-    if (result && result.ok === false) {
-      toast(result.error || "Could not start traffic capture", "bad");
-      return;
-    }
-    toast("Traffic capture restarted", "ok");
+  on("#policy-revert", "click", () => {
+    clearTimeout(timer);
+    state.policyDirty = false;
     refresh();
   });
+}
 
-  $("#copy-driver-error").addEventListener("click", async () => {
-    const text = ($("#driver-error-text") || {}).textContent || "";
-    const ok = await copyText(text);
-    toast(ok ? "Error copied" : "Could not access the clipboard", ok ? "ok" : "bad");
+function bindDiagnostics() {
+  on("#copy-diag", "click", () => copy(report(), "Report copied"));
+  on("#export-diag", "click", () => save("export_diagnostics", report()));
+  on("#copy-log", "click", async () => {
+    const result = await call("read_log");
+    if (result.ok) copy(result.text, "Log copied");
+    else toast(failure(result, "The log could not be read."), "bad");
   });
-
-  $("#quit-app").addEventListener("click", async () => {
-    const yes = await confirmDialog(
-      "Quit COD Ping King?",
-      "Filtering stops and the window closes. The tray icon is removed as well.",
-      "Quit"
-    );
-    if (yes) call("quit");
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("#modal").hidden) {
-      $("#modal").hidden = true;
-      rebuildModal();
-      return;
-    }
-    if (!event.ctrlKey || event.altKey || event.metaKey) return;
-    const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)
-      || document.activeElement.isContentEditable;
-    const screens = ["dashboard", "regions", "servers", "rules", "diagnostics", "settings"];
-    const index = Number(event.key) - 1;
-    if (index >= 0 && index < screens.length) {
-      event.preventDefault();
-      nav(screens[index]);
-      return;
-    }
-    if (event.key.toLowerCase() === "f" && !typing) {
-      const search = state.screen === "regions" ? $("#region-search")
-        : state.screen === "servers" ? $("#server-search") : null;
-      if (search) {
-        event.preventDefault();
-        search.focus();
-        search.select();
-      }
-    }
+  on("#open-log", "click", () => call("open_folder", "log"));
+  on("#quit-app", "click", async () => {
+    if (await ask("Quit COD Ping King?", "Filtering stops until you open the app again.", "Quit")) call("quit");
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Boot                                                               */
-/* ------------------------------------------------------------------ */
+function bindSettings() {
+  on("#themes", "click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    document.documentElement.dataset.theme = button.dataset.value;
+    mutate(call("set_theme", button.dataset.value));
+  });
+  setting("#set-startup", "start_with_windows");
+  setting("#set-tray", "minimize_to_tray");
+  setting("#set-geo", "auto_geolocate");
+  setting("#set-autoupdate", "check_updates");
+  on("#set-streamer", "change", (event) => {
+    state.view = null;
+    state.policyDirty = false;
+    mutate(call("set_setting", "streamer_mode", event.target.checked));
+  });
+  segment("#set-unknown", (value) => mutate(call("set_unknown", value)));
+  on("#check-updates", "click", async () => {
+    const result = await call("check_updates");
+    if (!result.ok) return toast(failure(result, "Could not check for updates."), "bad");
+    state.updateChecking = true;
+    poll();
+  });
+  on("#install-update", "click", beginUpdate);
+  on("#update-catalog", "click", async () => {
+    const result = await call("update_catalog");
+    if (!result.ok) return toast(failure(result, "The update could not start."), "bad");
+    poll();
+  });
+  on("#export-discovered", "click", () => save("export_discovered"));
+  on("#reset-catalog", "click", async () => {
+    if (await ask("Reset the server list?", "Your match history, pings and every server the app found are deleted. Your rules stay.", "Reset", true)) {
+      mutate(call("reset_catalog"), "Server list reset");
+    }
+  });
+  on("#export-policy", "click", () => save("export_policy"));
+  on("#import-policy", "click", () => $("#import-policy-file").click());
+  on("#import-policy-file", "change", async (event) => {
+    const [file] = event.target.files;
+    if (!file) return;
+    const text = await file.text();
+    event.target.value = "";
+    if (await ask("Replace your rules?", `Your regions, home and rules are replaced with the ones in ${file.name}.`, "Replace")) {
+      state.policyDirty = false;
+      state.view = null;
+      mutate(call("save_policy", text), "Rules imported");
+    }
+  });
+  on("#open-folder", "click", () => call("open_folder", "policy"));
+}
 
-(async function init() {
-  $$(".nav-icon").forEach((el) => { el.innerHTML = ICONS[el.dataset.icon] || ""; });
-  rebuildModal();
-  bindEvents();
-  await apiReady();
-  if (DEMO && !CLEAN_PARAM) {
-    const banner = document.createElement("div");
-    banner.className = "banner banner-info";
-    banner.innerHTML = "<div><strong>Preview data.</strong><span>This window is showing sample servers. Install the desktop app to read live game traffic.</span></div>";
-    document.querySelector(".main").insertBefore(banner, $("#admin-banner"));
-  }
+(async function start() {
+  $$("[data-icon]").forEach((el) => { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[el.dataset.icon]}</svg>`; });
+  nav("dashboard");
+  bindFrame();
+  bindDashboard();
+  bindRegions();
+  bindServers();
+  bindRules();
+  bindDiagnostics();
+  bindSettings();
   await refresh();
   setInterval(poll, 2000);
 })();
-
-
-
-
-
-
-

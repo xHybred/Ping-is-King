@@ -9,6 +9,7 @@ def state(tmp_path, monkeypatch):
 
     monkeypatch.setattr(state_mod.services, "resolve_services", lambda: ["20.1.2.3"])
     app = state_mod.AppState()
+    app._pin_services()
     try:
         yield app
     finally:
@@ -35,7 +36,7 @@ def _match(ip: str, cidr: str) -> dict:
 def test_service_endpoint_cannot_be_blocked(state):
     result = state.block_server("20.1.2.3")
     assert result["ok"] is False
-    assert "service" in result["error"].lower()
+    assert "can't be blocked" in result["error"]
 
 
 def test_match_server_can_be_blocked_and_unblocked(state):
@@ -314,7 +315,9 @@ def test_streamer_mode_hides_identifying_details(state):
     assert boot["paths"]["policy"].startswith("%APPDATA%")
     assert boot["matches"][0]["remote_ip"] == "Hidden"
     assert boot["matches"][0]["cidr"] == "Hidden range"
-    assert all(server["cidr"] == "Hidden range" for server in boot["servers"])
+    listed = Api(state).get_servers()["rows"]
+    assert listed
+    assert all(server["cidr"] == "Hidden range" for server in listed)
 
     state.set_setting("streamer_mode", False)
     visible = Api(state).bootstrap()
@@ -388,3 +391,83 @@ def test_failed_blocking_is_not_reported_as_blocked(state, requests):
     for i in range(50):
         state.engine.observe("198.18.17.1", 30000, "outbound", 200, now=1000.0 + i * 0.02)
     assert state.engine.state()["denied_packets"] == 0
+
+
+def test_server_list_searches_the_whole_catalog(state):
+    everything = state.servers_payload(limit=5)
+    assert len(everything["rows"]) == 5
+    assert everything["total"] == state.catalog.stats()["ranges"]
+
+    found = state.servers_payload("dallas", limit=5)
+    assert 0 < found["total"] < everything["total"]
+    assert all(row["city"] == "Dallas" for row in found["rows"])
+
+
+def test_server_list_filters_by_verdict_and_sorts(state):
+    state.update_policy(lambda p: setattr(p, "mode", "allowlist"))
+    state.set_regions(["US-TX"], True)
+    allowed = state.servers_payload(show="allowed")
+    blocked = state.servers_payload(show="blocked")
+    assert allowed["rows"] and all(row["allowed"] for row in allowed["rows"])
+    assert blocked["rows"] and not any(row["allowed"] for row in blocked["rows"])
+    assert allowed["total"] + blocked["total"] == state.servers_payload()["total"]
+
+    cities = [r["city"] for r in state.servers_payload(sort="city", descending=False)["rows"]]
+    assert cities == sorted(cities)
+
+
+def test_filtering_changes_are_announced(state):
+    seen = []
+    state.on_filtering = seen.append
+    state.set_setting("filtering", False)
+    state.set_setting("filtering", True)
+    assert seen == [False, True]
+
+
+def _region(state, key):
+    return next(r for r in state.regions_payload() if r["key"] == key)
+
+
+def test_region_list_agrees_with_the_blocked_servers(state):
+    assert state.policy_engine.policy.mode == "blocklist"
+    state.set_regions_blocked(["US-TX"], True)
+    assert _region(state, "US-TX")["permitted"] is False
+    state.set_regions_blocked(["US-TX"], False)
+    assert _region(state, "US-TX")["permitted"] is True
+
+
+def test_allowing_a_region_lifts_its_block(state):
+    state.update_policy(lambda p: setattr(p, "mode", "allowlist"))
+    state.set_region_blocked("US-TX", True)
+    assert _region(state, "US-TX")["allowed"] is False
+    state.set_regions(["US-TX"], True)
+    row = _region(state, "US-TX")
+    assert row["allowed"] and row["permitted"] and not row["blocked"]
+    assert state.servers_payload("dallas", show="blocked")["total"] == 0
+
+
+def test_server_list_searches_and_sorts_by_the_company_shown(state):
+    everything = state.servers_payload(sort="provider", descending=False, limit=100_000)["rows"]
+    amazon = [r for r in everything if r["provider"] == "Amazon Web Services"]
+    assert amazon and state.servers_payload("amazon")["total"] >= len(amazon)
+    order = list(dict.fromkeys(r["provider"] for r in everything))
+    assert len(order) == len({r["provider"] for r in everything})
+
+    first = state.servers_payload(sort="cidr", descending=False)["rows"]
+    numbers = [tuple(int(n) for n in r["cidr"].split("/")[0].split(".")) for r in first]
+    assert numbers == sorted(numbers)
+
+
+def test_resetting_the_catalog_keeps_the_bundled_ranges(state):
+    before = state.catalog.stats()["ranges"]
+    state.reset_catalog()
+    assert state.catalog.stats()["ranges"] == before
+    assert state.regions_payload()
+
+
+def test_status_names_the_game_either_way(state):
+    state._game_cache = {"pid": 1, "name": "cod.exe"}
+    state._game_checked_at = float("inf")
+    assert state.status()["game"] == "cod.exe"
+    state._game_cache = None
+    assert state.status()["game"] == ""

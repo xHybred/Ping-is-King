@@ -98,7 +98,7 @@ def parse(text: str) -> tuple[Policy | None, list[str]]:
         return None, [f"{where}{getattr(exc, 'problem', exc)}"]
 
     if not isinstance(raw, dict):
-        return None, ["policy must be a mapping at the top level"]
+        return None, ["the file must start with settings such as mode: allowlist"]
 
     policy = Policy()
     policy.mode = str(raw.get("mode", "allowlist")).strip().lower()
@@ -202,11 +202,11 @@ def dump(policy: Policy) -> str:
         },
     }
     header = (
-        "# COD Ping King policy\n"
-        "# mode: allowlist blocks every located server that is not allowed below.\n"
-        "# unknown: what to do with endpoints the catalog has not located yet.\n"
-        "# providers: names from the Providers card. A deny wins over an allow.\n"
-        "# Edits apply immediately; the app validates and rejects broken files.\n"
+        "# COD Ping King rules\n"
+        "# mode: allowlist plays only on what allow lists, blocklist on everything deny does not list.\n"
+        "# unknown: allow or deny servers whose location is not known yet.\n"
+        "# providers: company names from Servers > Hosting companies. deny wins over allow.\n"
+        "# A file with errors is not applied.\n"
     )
     return header + yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
 
@@ -217,16 +217,16 @@ def lint(p: Policy) -> list[str]:
         p.allow.regions or p.allow.clusters or p.allow.countries
         or p.allow.pins or p.allow.radius_km
     ):
-        warnings.append("No regions are allowed. Every located server will be blocked.")
+        warnings.append("No region is allowed, so every known server is blocked.")
     if p.allow.radius_km and p.home_lat is None:
-        warnings.append("Radius is set but no home location is known.")
+        warnings.append("The radius does nothing until your home is set.")
     if p.allow.providers and p.mode != "allowlist":
-        warnings.append("Provider allow rules only apply in allowlist mode.")
+        warnings.append("allow.providers only works with mode: allowlist.")
     overlap = {provider_label(x) for x in p.allow.providers} & {
         provider_label(x) for x in p.deny.providers
     }
     if overlap:
-        warnings.append(f"Provider both allowed and blocked: {', '.join(sorted(overlap))}. Block wins.")
+        warnings.append(f"Listed under both allow and deny, so it is blocked: {', '.join(sorted(overlap))}.")
     return warnings
 
 
@@ -247,7 +247,7 @@ class PolicyEngine:
         self._radius_keys: set[str] = set()
         self._allowed: set[str] = set()
         self._denied: set[str] = set()
-        self._pins: set[str] = set()
+        self._regions: set[str] = set()
         self._provider_allow: set[str] = set()
         self._provider_deny: set[str] = set()
         self._service_ips: set[str] = set()
@@ -282,7 +282,7 @@ class PolicyEngine:
 
         self._allowed = set(p.allow.clusters) | self._radius_keys
         self._denied = set(p.deny.clusters)
-        self._pins = set()
+        self._regions = set(p.allow.regions)
         self._provider_allow = {provider_label(name) for name in p.allow.providers}
         self._provider_deny = {provider_label(name) for name in p.deny.providers}
         self._countries = (
@@ -308,7 +308,7 @@ class PolicyEngine:
             return "radius" if cluster["key"] in self._radius_keys else "cluster"
         if cluster["key"] not in self._clusters and self._in_radius(cluster):
             return "radius"
-        if cluster.get("region_key") and cluster["region_key"] in p.allow.regions:
+        if cluster.get("region_key") and cluster["region_key"] in self._regions:
             return "region"
         if cluster.get("country_code") and cluster["country_code"].upper() in p.allow.countries:
             return "country"
@@ -352,11 +352,13 @@ class PolicyEngine:
             cidr = cidr_for(ip)
             if cidr in p.deny.cidrs:
                 return {"allow": False, "reason": f"Denied range {cidr}", "kind": "deny"}
-        if rec is not None and rec.cluster in self._denied:
+        if (rec is not None and rec.cluster in self._denied) or (
+            cluster is not None and cluster.get("key") in self._denied
+        ):
             return {"allow": False, "reason": "Region denied", "kind": "deny"}
-        if rec is not None and cluster is not None and cluster.get("region_key") in p.deny.regions:
+        if cluster is not None and cluster.get("region_key") in p.deny.regions:
             return {"allow": False, "reason": f"Denied region {cluster['region_key']}", "kind": "deny"}
-        if rec is not None and cluster is not None and cluster.get("country_code") in p.deny.countries:
+        if cluster is not None and cluster.get("country_code") in p.deny.countries:
             return {"allow": False, "reason": f"Denied country {cluster['country_code']}", "kind": "deny"}
 
         provider = provider_label(getattr(rec, "provider", ""), getattr(rec, "asn", 0)) if rec is not None else ""

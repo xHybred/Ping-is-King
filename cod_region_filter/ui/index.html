@@ -4,566 +4,371 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>COD Ping King</title>
-<link rel="stylesheet" href="styles.css?v=2.1.4">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="app">
   <aside class="rail">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-          <circle cx="12" cy="12" r="9"></circle>
-          <path d="M7 16.4h10M7.4 9.8l2.9 1.9L12 7.4l1.7 4.3 2.9-1.9v6.6H7.4z" fill="currentColor" stroke="none"></path>
-        </svg>
-      </div>
-      <div class="brand-text">
-        <strong>COD Ping King</strong>
-        <span>Ping is King</span>
-      </div>
+      <svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true">
+        <linearGradient id="tile" x2="0" y2="1"><stop stop-color="#5eead4"></stop><stop offset="1" stop-color="#14b8a6"></stop></linearGradient>
+        <rect width="512" height="512" rx="115" fill="url(#tile)"></rect>
+        <path d="M86.2 389.8 86.2 190.1 169.8 278.8 169.8 389.8zM204.2 389.8 204.2 257.4 256 127.4 307.8 257.4 307.8 389.8zM425.8 389.8 425.8 190.1 342.2 278.8 342.2 389.8z" fill="#0b1220" stroke="#0b1220" stroke-width="14.3" stroke-linejoin="round"></path>
+      </svg>
+      <strong>COD Ping King</strong>
     </div>
 
-    <nav class="nav" aria-label="Sections">
-      <button class="nav-item is-active" data-screen="dashboard">
-        <span class="nav-icon" data-icon="dashboard"></span>
-        <span>Dashboard</span>
-      </button>
-      <button class="nav-item" data-screen="regions">
-        <span class="nav-icon" data-icon="map"></span>
-        <span>Regions</span>
-      </button>
-      <button class="nav-item" data-screen="servers">
-        <span class="nav-icon" data-icon="server"></span>
-        <span>Servers</span>
-      </button>
-      <button class="nav-item" data-screen="rules">
-        <span class="nav-icon" data-icon="rules"></span>
-        <span>Rules</span>
-        <span class="nav-badge" id="rules-badge" hidden>!</span>
-      </button>
-      <button class="nav-item" data-screen="diagnostics">
-        <span class="nav-icon" data-icon="diagnostics"></span>
-        <span>Diagnostics</span>
-      </button>
-      <button class="nav-item" data-screen="settings">
-        <span class="nav-icon" data-icon="settings"></span>
-        <span>Settings</span>
-      </button>
+    <nav class="nav" aria-label="Screens">
+      <button class="nav-item is-active" data-screen="dashboard"><i data-icon="dashboard"></i>Dashboard</button>
+      <button class="nav-item" data-screen="regions"><i data-icon="regions"></i>Regions</button>
+      <button class="nav-item" data-screen="servers"><i data-icon="servers"></i>Servers</button>
+      <button class="nav-item" data-screen="rules"><i data-icon="rules"></i>Rules<span class="nav-badge" id="rules-badge" hidden></span></button>
+      <button class="nav-item" data-screen="diagnostics"><i data-icon="diagnostics"></i>Diagnostics</button>
+      <button class="nav-item" data-screen="settings"><i data-icon="settings"></i>Settings</button>
     </nav>
 
-    <div class="rail-foot">
-      <div class="rail-status">
-        <span class="dot" id="rail-dot"></span>
-        <div>
-          <strong id="rail-status-text">Starting</strong>
-          <span id="rail-status-sub">Checking capture</span>
-        </div>
-      </div>
-      <div class="rail-meta">
-        <span id="rail-version">v2.1.4</span>
-        <button class="link" id="rail-pause">Pause</button>
-      </div>
-    </div>
+    <button class="rail-update" id="rail-update" hidden></button>
+    <label class="power" title="Ctrl+Alt+P turns filtering on or off, even in the game">
+      <span class="dot" id="power-dot"></span>
+      <span class="power-text">
+        <strong id="power-title">Starting</strong>
+        <span id="power-sub">One moment</span>
+      </span>
+      <span class="switch"><input type="checkbox" id="power-switch" aria-label="Filtering"><span></span></span>
+    </label>
   </aside>
 
   <main class="main">
     <header class="topbar">
-      <div class="topbar-title">
+      <div>
         <h1 id="screen-title">Dashboard</h1>
-        <p id="screen-sub">Live view of the server you are connected to.</p>
+        <p id="screen-sub"></p>
       </div>
-      <div class="topbar-actions">
-        <div class="status-pill" id="game-pill" title="Game process detection">
-          <span class="dot"></span><span id="game-pill-text">Game not detected</span>
+      <div class="topbar-actions" data-for="servers" hidden>
+        <div class="segmented" id="server-tabs" role="group" aria-label="View">
+          <button class="is-active" data-value="servers">Servers</button>
+          <button data-value="hosts">Hosting companies</button>
         </div>
-        <button class="btn btn-primary" id="filter-toggle" title="Ctrl+Alt+P works anywhere">Pause filtering</button>
+      </div>
+      <div class="topbar-actions" data-for="diagnostics" hidden>
+        <button class="btn" id="copy-diag">Copy report</button>
+        <button class="btn" id="export-diag">Save report</button>
+        <button class="btn" id="copy-log">Copy log</button>
+        <button class="btn" id="open-log">Open log folder</button>
       </div>
     </header>
 
-    <div class="banner banner-warn" id="admin-banner" hidden>
-      <div>
-        <strong>Administrator access is required for filtering.</strong>
-        <span>Without it the app can still catalogue servers but cannot block any.</span>
-      </div>
-      <button class="btn btn-small" id="elevate-btn">Restart as administrator</button>
-    </div>
+    <div class="notices" id="notices"></div>
 
-    <div class="banner banner-warn" id="driver-banner" hidden>
-      <div>
-        <strong>Traffic capture unavailable.</strong>
-        <span id="driver-banner-text">Windows could not start traffic capture, so filtering is off.</span>
-      </div>
-      <button class="btn btn-small" id="driver-retry">Retry capture</button>
-    </div>
-
-    <div class="banner banner-info" id="setup-banner" hidden>
-      <div>
-        <strong>Setup is not finished.</strong>
-        <span>No regions are being enforced yet. Choose where you want to play.</span>
-      </div>
-      <button class="btn btn-small" id="setup-btn">Finish setup</button>
-    </div>
-
-    <div class="banner banner-warn" id="cancel-banner" hidden>
-      <div>
-        <strong>Match cancelled.</strong>
-        <span id="cancel-banner-text"></span>
-      </div>
-      <button class="btn btn-small" id="cancel-dismiss">Dismiss</button>
-    </div>
-
-    <div class="banner banner-warn" id="loop-banner" hidden>
-      <div>
-        <strong>No allowed server found.</strong>
-        <span id="loop-banner-text"></span>
-      </div>
-      <div class="banner-actions">
-        <button class="btn btn-small" id="loop-allow">Allow this region</button>
-        <button class="btn btn-small" id="loop-pause">Pause filtering</button>
-        <button class="btn btn-small" id="loop-dismiss">Dismiss</button>
-      </div>
-    </div>
-
-    <div class="banner banner-warn" id="policy-banner" hidden>
-      <div>
-        <strong>Last policy edit was rejected.</strong>
-        <span id="policy-banner-text"></span>
-      </div>
-      <button class="btn btn-small" data-go="rules">Open rules</button>
-    </div>
-
-    <div class="banner banner-info" id="update-banner" hidden>
-      <div>
-        <strong id="update-banner-title">Update available.</strong>
-        <span id="update-banner-text"></span>
-      </div>
-      <div class="banner-actions">
-        <button class="btn btn-small" id="update-later">Later</button>
-        <button class="btn btn-small btn-primary" id="update-install">Install now</button>
-      </div>
-    </div>
-
-    <!-- Dashboard -->
     <section class="screen is-active" id="screen-dashboard">
-      <div class="stat-grid">
-        <article class="card stat">
-          <span class="stat-label">Filtering</span>
-          <div class="stat-value" id="stat-filtering">Off</div>
-          <span class="stat-sub" id="stat-filtering-sub">Not started</span>
-        </article>
-        <article class="card stat">
-          <span class="stat-label">Current server</span>
-          <div class="stat-value" id="stat-server">Searching</div>
-          <span class="stat-sub" id="stat-server-sub">No match in progress</span>
-        </article>
-        <article class="card stat">
-          <span class="stat-label">Reply estimate</span>
-          <div class="stat-value" id="stat-rtt">--</div>
-          <span class="stat-sub" id="stat-rtt-sub">Approximate, from reply timing</span>
-        </article>
-        <article class="card stat">
-          <span class="stat-label">Packets evaluated</span>
-          <div class="stat-value" id="stat-denied">0</div>
-          <span class="stat-sub" id="stat-denied-sub">0 in policy</span>
-        </article>
-      </div>
-
-      <div class="split split-wide">
-        <article class="card">
-          <div class="card-head">
+      <div class="dash-top">
+        <article class="card hero" id="hero">
+          <div class="hero-top">
+            <span class="tag" id="hero-tag">Idle</span>
+            <span class="muted" id="hero-why"></span>
+          </div>
+          <div class="hero-main">
             <div>
-              <h2>Match session</h2>
-              <p id="session-note">Waiting for the game to join a match.</p>
+              <h2 id="hero-city">Loading</h2>
+              <p id="hero-place"></p>
             </div>
-            <span class="tag" id="session-tag">Idle</span>
-          </div>
-          <div class="session-body">
-            <div class="session-loc">
-              <div class="city" id="session-city">No active match</div>
-              <div class="region" id="session-region">Start Call of Duty and enter a lobby or match.</div>
-              <div class="session-provider" id="session-provider"></div>
-              <div class="session-rule"><span class="tag" id="session-rule" hidden></span></div>
-            </div>
-            <div class="session-metrics">
-              <div><span>Duration</span><strong id="session-duration">--</strong></div>
-              <div><span>Ping</span><strong id="session-rtt">--</strong></div>
-              <div><span>Endpoint</span><strong id="session-ip">--</strong></div>
+            <div class="hero-ping" id="hero-ping-box" title="Estimated from the game's own pings" hidden>
+              <strong id="hero-ping"></strong><span>ms</span>
             </div>
           </div>
-          <div class="session-actions">
-            <button class="btn" id="allow-region-btn" disabled>Allow this region</button>
-            <button class="btn btn-danger-ghost" id="deny-region-btn" disabled>Block this region</button>
-            <span class="hint" id="session-reason"></span>
+          <div class="hero-foot" id="hero-foot" hidden>
+            <dl class="facts">
+              <div><dt>Time</dt><dd id="hero-time"></dd></div>
+              <div><dt>Hosted by</dt><dd id="hero-host"></dd></div>
+              <div><dt>Address</dt><dd class="mono" id="hero-ip"></dd></div>
+            </dl>
+            <button class="btn" id="hero-action"></button>
           </div>
         </article>
 
         <article class="card">
           <div class="card-head">
-            <div><h2 id="allowlist-title">Your allowlist</h2><p id="allowlist-sub">Regions that may host your matches.</p></div>
+            <h2 id="yours-title">Your regions</h2>
             <button class="link" data-go="regions">Edit</button>
           </div>
-          <div class="allowlist-summary" id="allowlist-summary"></div>
-          <p class="fineprint">Authentication, lobby, ownership and content servers are always allowed and never appear in these lists.</p>
+          <div class="yours" id="yours"></div>
         </article>
       </div>
 
-      <article class="card">
-        <div class="card-head">
-          <div><h2>Recent matches</h2><p>Last ten completed sessions, including blocked attempts.</p></div>
-          <button class="link" id="export-dash">Export CSV</button>
-        </div>
-        <div class="table-wrap">
-          <table class="table" id="matches-table">
-            <thead>
-              <tr>
-                <th>Server</th><th>Region</th><th class="num">Ping</th>
-                <th class="num">Duration</th><th class="num">Data</th><th>Result</th><th></th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="empty" id="matches-empty">No matches recorded yet.</div>
+      <article class="card flush">
+        <div class="card-head"><h2>Recent matches</h2></div>
+        <table class="table" id="matches-table">
+          <thead>
+            <tr>
+              <th>Location</th><th>Hosted by</th><th class="num">Ping</th><th class="num">Length</th>
+              <th>Played</th><th>Result</th><th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="empty" id="matches-empty">Your last ten matches will show up here.</p>
       </article>
     </section>
 
-    <!-- Regions -->
-    <section class="screen" id="screen-regions">
-      <div class="split split-map">
-        <article class="card map-card">
-          <div class="card-head">
-            <div><h2>Server map</h2><p>Each dot is a catalogued server location. Positions are approximate.</p></div>
-            <label class="check small">
-              <input type="checkbox" id="show-seed">
-              <span>Show catalogue seeds</span>
-            </label>
+    <section class="screen fill split-map" id="screen-regions">
+      <article class="card map-card">
+        <div class="map-shell" id="map-shell">
+          <svg id="map" role="img" aria-label="Map of server locations">
+            <g id="map-land"></g>
+            <g id="map-marks"></g>
+          </svg>
+          <div class="map-tip" id="map-tip" hidden></div>
+          <div class="map-tools">
+            <button id="map-zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="plus"></i></button>
+            <button id="map-zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button>
+            <button id="map-home" title="Go to home" aria-label="Go to home"><i data-icon="home"></i></button>
+            <button id="map-world" title="Show the whole map" aria-label="Show the whole map"><i data-icon="world"></i></button>
           </div>
-          <div class="map-shell">
-            <svg id="map" viewBox="0 0 760 420" role="img" aria-label="Map of catalogued server locations"></svg>
-            <div class="map-tools">
-              <button class="map-tool" id="map-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
-              <button class="map-tool" id="map-zoom-out" title="Zoom out" aria-label="Zoom out">-</button>
-              <button class="map-tool wide" id="map-home" title="Centre on home">Home</button>
-              <button class="map-tool wide" id="map-world" title="Show the whole world">World</button>
-            </div>
-            <div class="map-legend">
-              <span><i class="legend-dot allowed"></i>Allowed</span>
-              <span><i class="legend-dot blocked"></i>Blocked</span>
-              <span><i class="legend-ring"></i>Radius</span>
-            </div>
-            <div class="map-hint">Drag to pan. Scroll to zoom. Double-click to set home.</div>
+          <div class="map-legend">
+            <span><i class="key ok"></i>Allowed</span>
+            <span><i class="key bad"></i>Blocked</span>
+            <label class="check"><input type="checkbox" id="show-seed">Show places you haven't played</label>
+            <span id="home-hint">Double-click to set home</span>
           </div>
-          <div class="map-controls">
-            <div class="home-control">
-              <span class="label">Home location</span>
+        </div>
+        <div class="map-controls">
+          <div class="home-control">
+            <div>
+              <span class="muted">Home</span>
               <strong id="home-label">Not set</strong>
-              <button class="btn btn-small" id="detect-home">Detect</button>
-              <button class="btn btn-small" id="clear-home">Reset</button>
             </div>
-            <div class="radius-control">
-              <div class="radius-head">
-                <label for="radius">Radius allowlist</label>
-                <output id="radius-value">Off</output>
-              </div>
-              <input type="range" id="radius" min="0" max="3000" step="50" value="0">
-              <div class="radius-scale"><span>Off</span><span>1500 km</span><span>3000 km</span></div>
-            </div>
+            <button class="btn" id="detect-home">Detect</button>
+            <button class="btn btn-ghost" id="clear-home">Clear</button>
           </div>
-        </article>
+          <div class="radius-control">
+            <div><label for="radius">Allow near home</label><output id="radius-value" for="radius">Off</output></div>
+            <input type="range" id="radius" min="0" max="3000" step="50" value="0">
+          </div>
+        </div>
+      </article>
 
-        <article class="card region-list-card">
-          <div class="card-head">
-            <div><h2>Regions</h2><p id="region-count">0 locations</p></div>
-            <div class="segmented" id="region-filter">
-              <button class="is-active" data-mode="all">All</button>
-              <button data-mode="observed">Played</button>
-              <button data-mode="allowed">Allowed</button>
-            </div>
+      <article class="card region-card">
+        <div class="card-head">
+          <h2 id="region-count">Regions</h2>
+          <div class="segmented" id="region-filter" role="group" aria-label="Filter regions">
+            <button class="is-active" data-value="all">All</button>
+            <button data-value="allowed">Allowed</button>
+            <button data-value="played">Played</button>
           </div>
-          <div class="field search">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg>
-            <input type="search" id="region-search" placeholder="Search region or country">
-          </div>
-          <div class="region-list" id="region-list"></div>
-          <div class="list-foot">
-            <button class="link" id="select-visible">Allow visible</button>
-            <button class="link" id="clear-regions">Clear allowlist</button>
-            <button class="link accent" id="recommend-regions">Use recommended</button>
-          </div>
-        </article>
-      </div>
+        </div>
+        <label class="search"><i data-icon="search"></i><input type="search" id="region-search" placeholder="Search regions" aria-label="Search regions"></label>
+        <div class="region-list" id="region-list"></div>
+        <div class="region-foot">
+          <button class="btn btn-primary" id="recommend-regions" title="Allows every region with a ping of 40 ms or less">Use recommended</button>
+          <button class="btn btn-ghost" id="select-visible"></button>
+          <button class="btn btn-ghost" id="clear-regions"></button>
+        </div>
+      </article>
     </section>
 
-    <!-- Servers -->
-    <section class="screen" id="screen-servers">
-      <article class="card">
-        <div class="card-head">
-          <div><h2>Providers</h2><p>Where the servers in your catalog are hosted, and how they have performed. A provider rule narrows the regions you already allow; it never widens them.</p></div>
-        </div>
-        <div class="table-wrap">
-          <table class="table" id="providers-table">
-            <thead>
-              <tr>
-                <th>Provider</th>
-                <th class="num">Servers</th>
-                <th class="num">Regions</th>
-                <th class="num">Ping</th>
-                <th class="num">Traffic</th>
-                <th>Rule</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="empty" id="providers-empty" hidden>No provider data yet. Update the catalog or play a match.</div>
-        <p class="hint">Blocking a provider can also cut lobby or relay hosts on it. If a match sits on "Waiting for relay", set that provider back to No rule.</p>
-      </article>
-      <article class="card">
-        <div class="card-head">
-          <div><h2>Known servers</h2><p>Observed endpoints and catalogue seeds, with the verdict each one gets.</p></div>
-          <div class="chip-row" id="server-chips">
-            <button class="chip is-active" data-verdict="all">All</button>
-            <button class="chip" data-verdict="allowed">Allowed</button>
-            <button class="chip" data-verdict="blocked">Blocked</button>
-            <button class="chip" data-verdict="observed">Observed</button>
+    <section class="screen fill" id="screen-servers">
+      <article class="card flush table-card" data-tab="servers">
+        <div class="toolbar">
+          <label class="search"><i data-icon="search"></i><input type="search" id="server-search" placeholder="City, host or address" aria-label="Search servers"></label>
+          <div class="segmented" id="server-filter" role="group" aria-label="Filter servers">
+            <button class="is-active" data-value="all">All</button>
+            <button data-value="allowed">Allowed</button>
+            <button data-value="blocked">Blocked</button>
+            <button data-value="played">Played</button>
           </div>
+          <span class="muted" id="server-count"></span>
+          <button class="btn" id="export-catalog">Export CSV</button>
         </div>
-        <div class="field search wide">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg>
-          <input type="search" id="server-search" placeholder="Search IP, city, region, country or provider">
-        </div>
-        <div class="table-wrap tall">
+        <div class="scroll">
           <table class="table" id="servers-table">
             <thead>
               <tr>
-                <th data-sort="cidr">Endpoint</th>
-                <th data-sort="city">City</th>
-                <th data-sort="provider">Provider</th>
-                <th data-sort="region">Region</th>
+                <th data-sort="city">Location</th>
+                <th data-sort="provider">Hosted by</th>
+                <th data-sort="cidr">Address range</th>
                 <th class="num" data-sort="rtt_ms">Ping</th>
-                <th class="num" data-sort="packets">Packets</th>
-                <th class="num" data-sort="bytes">Data</th>
-                <th data-sort="verdict">Verdict</th>
+                <th class="num" data-sort="bytes">Traffic</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
+          <p class="empty" id="servers-empty" hidden>No servers match.</p>
         </div>
-        <div class="empty" id="servers-empty">No endpoints match this filter.</div>
+      </article>
+
+      <article class="card flush table-card" data-tab="hosts" hidden>
+        <p class="toolbar muted">Your regions still apply to every company. If a match hangs on "Waiting for relay", set the companies you blocked back to Allow.</p>
+        <div class="scroll">
+          <table class="table" id="hosts-table">
+            <thead>
+              <tr>
+                <th>Company</th><th class="num">Address ranges</th><th class="num">Regions</th>
+                <th class="num">Ping</th><th class="num">Traffic</th><th>Rule</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p class="empty" id="hosts-empty" hidden>No companies known yet. Update the server list in Settings.</p>
+        </div>
       </article>
     </section>
 
-    <!-- Rules -->
-    <section class="screen" id="screen-rules">
-      <div class="split split-rules">
-        <article class="card editor-card">
-          <div class="card-head">
-            <div><h2>policy.yaml</h2><p id="policy-path">Stored in your roaming profile.</p></div>
-            <span class="tag" id="policy-state">Valid</span>
-          </div>
-          <textarea id="policy-editor" spellcheck="false" aria-label="Policy YAML"></textarea>
-          <div class="editor-foot">
-            <span class="hint" id="policy-hint">Changes apply when you save.</span>
-            <div>
-              <button class="btn btn-small" id="policy-revert">Revert</button>
-              <button class="btn btn-small btn-primary" id="policy-save">Save policy</button>
-            </div>
-          </div>
-        </article>
-
-        <div class="side-stack">
-          <article class="card">
-            <div class="card-head"><div><h2>Evaluation</h2><p>The order rules are applied.</p></div></div>
-            <ol class="order-list">
-              <li><strong>Game services</strong><span>Auth, lobby, ownership and content servers are always allowed.</span></li>
-              <li><strong>Deny</strong><span>Explicit blocks win over region rules.</span></li>
-              <li><strong>Provider</strong><span>Blocked hosts are dropped; an allow list narrows the regions already allowed.</span></li>
-              <li><strong>Pins</strong><span>Named ranges stay reachable.</span></li>
-              <li><strong>Allow</strong><span>Cluster, region, country or radius match.</span></li>
-              <li><strong>Ping limit</strong><span>Optional ceiling on measured round-trip.</span></li>
-              <li><strong>Default</strong><span>Allowlisted mode blocks located servers not matched above.</span></li>
-            </ol>
-          </article>
-          <article class="card">
-            <div class="card-head"><div><h2>This policy</h2><p id="policy-scope">0 regions allowed</p></div></div>
-            <dl class="kv" id="policy-facts"></dl>
-            <div class="notice" id="policy-notice" hidden></div>
-          </article>
+    <section class="screen fill split-rules" id="screen-rules">
+      <article class="card editor-card">
+        <div class="card-head">
+          <div><h2>policy.yaml</h2><p id="policy-path"></p></div>
+          <span class="tag" id="policy-state">Saved</span>
         </div>
+        <textarea id="policy-editor" spellcheck="false" aria-label="Rules file"></textarea>
+        <div class="editor-foot">
+          <span class="hint" id="policy-hint"></span>
+          <button class="btn btn-ghost" id="policy-revert">Undo changes</button>
+          <button class="btn btn-primary" id="policy-save">Save</button>
+        </div>
+      </article>
+
+      <div class="stack">
+        <article class="card">
+          <div class="card-head"><h2>In effect now</h2></div>
+          <dl class="kv" id="policy-facts"></dl>
+          <p class="note" id="policy-notice" hidden></p>
+        </article>
+        <article class="card">
+          <div class="card-head"><div><h2>Which rule wins</h2><p>Checked from top to bottom. The first match decides.</p></div></div>
+          <ol class="order-list">
+            <li><strong>Game services</strong><span>Sign-in, lobby and download servers always work.</span></li>
+            <li><strong>deny</strong><span>Anything listed here is blocked.</span></li>
+            <li><strong>allow</strong><span>Listed places, and everything inside your radius. If allow lists any providers, the server also has to be on one of them.</span></li>
+            <li><strong>max_rtt_ms</strong><span>Blocks places with a higher ping.</span></li>
+            <li><strong>mode and unknown</strong><span>Decide about everything that is left.</span></li>
+          </ol>
+        </article>
       </div>
     </section>
 
-    <!-- Settings -->
     <section class="screen" id="screen-diagnostics">
-      <div class="settings-grid">
+      <div class="columns">
         <article class="card">
-          <div class="card-head"><div><h2>Application</h2><p>Version and environment.</p></div></div>
-          <dl class="kv compact" id="app-facts"></dl>
-          <p class="fineprint">
-            Filtering uses the Windows Filtering Platform, the part of Windows that the built-in
-            firewall runs on, and only affects the game. It does not modify the game or its memory. Call of Duty's terms give Activision the right to restrict
-            network manipulation, so use this at your own risk.
-          </p>
-          <div class="button-row">
-            <button class="btn btn-small" id="quit-app">Quit app</button>
-          </div>
+          <div class="card-head"><h2>Status</h2></div>
+          <dl class="kv" id="status-facts"></dl>
         </article>
         <article class="card">
-          <div class="card-head">
-            <div><h2>Diagnostics</h2><p>Session counters and capture state.</p></div>
-            <div class="head-actions">
-              <button class="btn btn-small" id="copy-diag">Copy diagnostics</button>
-              <button class="btn btn-small" id="copy-log">Copy log</button>
-              <button class="btn btn-small" id="open-log">Open log folder</button>
-              <button class="btn btn-small" id="export-diag">Export diagnostics</button>
-            </div>
-          </div>
-          <dl class="kv compact" id="diag-facts"></dl>
-          <div id="driver-error-wrap" hidden>
-            <h3>Capture error</h3>
-            <p class="hint" id="driver-error-text"></p>
-            <div class="button-row">
-              <button class="btn btn-small" id="copy-driver-error">Copy error</button>
-            </div>
-          </div>
+          <div class="card-head"><h2>This session</h2></div>
+          <dl class="kv" id="session-facts"></dl>
         </article>
       </div>
-
-      <article class="card">
-        <div class="card-head">
-          <div><h2>Recently blocked</h2><p>Servers the game tried to reach this session and was kept from. <span id="blocked-count"></span></p></div>
-        </div>
-        <p class="hint" id="blocked-empty">Nothing blocked in this session.</p>
-        <div class="table-wrap scroll-box" id="blocked-wrap" hidden>
+      <article class="card flush">
+        <div class="card-head"><h2>Blocked this session</h2></div>
+        <div class="scroll-box">
           <table class="table" id="blocked-table">
-            <thead><tr><th>Endpoint</th><th>Reason</th><th>When</th></tr></thead>
+            <thead><tr><th>Address</th><th>Reason</th><th>Time</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
+        <p class="empty" id="blocked-empty">Nothing blocked yet.</p>
+      </article>
+      <article class="card about">
+        <p>Filtering uses the Windows Filtering Platform, the part of Windows that the built-in firewall runs on, and only affects the game. It does not modify the game or its memory. Call of Duty's terms give Activision the right to restrict network manipulation, so use this at your own risk.</p>
+        <button class="btn" id="quit-app">Quit COD Ping King</button>
       </article>
     </section>
 
     <section class="screen" id="screen-settings">
-      <div class="settings-grid">
-        <article class="card">
-          <div class="card-head"><div><h2>Interface</h2><p>How the window looks and closes.</p></div></div>
-          <div class="setting-row">
-            <div><strong>Theme</strong><span>Dark themes also tint the Windows title bar.</span></div>
-            <select id="set-theme">
-              <option value="midnight">Midnight</option>
-              <option value="onyx">Onyx</option>
-              <option value="ember">Ember</option>
-              <option value="light">Light</option>
-            </select>
-          </div>
-          <div class="setting-row">
-            <div><strong>Minimize to tray</strong><span>Closing the window keeps filtering in the background. Quit from the tray menu.</span></div>
-            <label class="switch"><input type="checkbox" id="set-tray"><span></span></label>
-          </div>
-          <div class="setting-row">
-            <div><strong>Streamer mode</strong><span>Hides your home coordinates and server addresses. Regions still work; the map hides your home marker and radius ring.</span></div>
-            <label class="switch"><input type="checkbox" id="set-streamer"><span></span></label>
-          </div>
-          <p class="hint">Enable streamer mode after setup. Rules editing is disabled while it is on, because the policy file contains your coordinates.</p>
-        </article>
+      <div class="columns">
+        <div class="stack">
+          <article class="card">
+            <div class="card-head"><h2>Theme</h2></div>
+            <div class="themes" id="themes" role="radiogroup" aria-label="Theme">
+              <button role="radio" data-value="midnight"><span data-theme="midnight"><i></i></span>Midnight</button>
+              <button role="radio" data-value="onyx"><span data-theme="onyx"><i></i></span>Onyx</button>
+              <button role="radio" data-value="ember"><span data-theme="ember"><i></i></span>Ember</button>
+              <button role="radio" data-value="light"><span data-theme="light"><i></i></span>Light</button>
+            </div>
+          </article>
+          <article class="card">
+            <div class="card-head"><h2>App</h2></div>
+            <label class="row">
+              <span><strong>Start with Windows</strong><span>Opens in the tray when you sign in.</span></span>
+              <span class="switch"><input type="checkbox" id="set-startup"><span></span></span>
+            </label>
+            <label class="row">
+              <span><strong>Keep running when closed</strong><span>Closing the window moves the app to the tray and filtering continues.</span></span>
+              <span class="switch"><input type="checkbox" id="set-tray"><span></span></span>
+            </label>
+            <label class="row">
+              <span><strong>Streamer mode</strong><span>Hides your home and all server addresses. Rules can't be edited while it is on.</span></span>
+              <span class="switch"><input type="checkbox" id="set-streamer"><span></span></span>
+            </label>
+          </article>
+          <article class="card">
+            <div class="card-head"><h2>Updates</h2><span class="muted" id="update-current"></span></div>
+            <label class="row">
+              <span><strong>Check automatically</strong><span>Looks for a new version when the app starts.</span></span>
+              <span class="switch"><input type="checkbox" id="set-autoupdate"><span></span></span>
+            </label>
+            <div class="row">
+              <span class="muted" id="update-status"></span>
+              <span class="buttons">
+                <button class="btn" id="check-updates">Check now</button>
+                <button class="btn btn-primary" id="install-update" hidden>Install</button>
+              </span>
+            </div>
+          </article>
+        </div>
 
-        <article class="card">
-          <div class="card-head"><div><h2>Startup</h2><p>How the app behaves when Windows starts.</p></div></div>
-          <div class="setting-row">
-            <div><strong>Start with Windows</strong><span>Start in the system tray after you sign in. Windows runs it as a scheduled task so it can start elevated without a prompt.</span></div>
-            <label class="switch"><input type="checkbox" id="set-startup"><span></span></label>
-          </div>
-          <div class="setting-row">
-            <div><strong>Filter when the app starts</strong><span>Restore the last filtering state on launch.</span></div>
-            <label class="switch"><input type="checkbox" id="set-autofilter"><span></span></label>
-          </div>
-        </article>
-
-        <article class="card">
-          <div class="card-head"><div><h2>Updates</h2><p id="update-current">Version</p></div></div>
-          <div class="setting-row">
-            <div><strong>Check on launch</strong><span>Look for a newer release when the app starts.</span></div>
-            <label class="switch"><input type="checkbox" id="set-autoupdate"><span></span></label>
-          </div>
-          <p class="hint" id="update-status">Checks GitHub Releases. Nothing is downloaded until you choose Install.</p>
-          <div class="button-row">
-            <button class="btn btn-small" id="check-updates">Check for updates</button>
-            <button class="btn btn-small btn-primary" id="install-update" hidden>Install update</button>
-          </div>
-        </article>
-
-        <article class="card">
-          <div class="card-head"><div><h2>Filtering</h2><p>How ambiguous endpoints are handled.</p></div></div>
-          <p class="hint">Changes here apply immediately. Pause filtering on the Dashboard stops all of it.</p>
-          <div class="setting-row">
-            <div><strong>Unclassified endpoints</strong><span>Servers the catalogue has not located yet.</span></div>
-            <select id="set-unknown">
-              <option value="allow">Allow</option>
-              <option value="deny">Block</option>
-            </select>
-          </div>
-          <div class="button-row">
-            <button class="btn btn-small" id="reset-filtering">Reset filtering options</button>
-          </div>
-        </article>
-
-        <article class="card card-wide">
-          <div class="card-head">
-            <div><h2>Rules and data</h2><p>Back up your policy, refresh the catalog, or start over.</p></div>
-          </div>
-          <div class="rules-data">
-            <div>
-              <h3>Policy</h3>
-              <p class="hint">Import replaces the current rules. Export writes YAML to your Documents folder; it contains your home coordinates, so streamer mode disables it.</p>
-              <div class="button-row">
-                <button class="btn btn-small" id="export-policy">Export policy</button>
-                <button class="btn btn-small" id="import-policy">Import policy</button>
-                <input type="file" id="import-policy-file" accept=".yaml,.yml" hidden>
+        <div class="stack">
+          <article class="card">
+            <div class="card-head"><h2>Unknown servers</h2></div>
+            <div class="row">
+              <span><strong>Until a server is located</strong><span id="unknown-hint"></span></span>
+              <div class="segmented" id="set-unknown" role="group" aria-label="Unknown servers">
+                <button data-value="allow">Allow</button>
+                <button data-value="deny">Block</button>
               </div>
             </div>
-            <div>
-              <h3>Catalog</h3>
-              <dl class="kv compact" id="catalog-facts"></dl>
-              <p class="hint" id="catalog-update-status"></p>
-              <div class="setting-row">
-                <div><strong>Resolve new endpoints</strong><span>Look up locations for servers you connect to.</span></div>
-                <label class="switch"><input type="checkbox" id="set-geo"><span></span></label>
-              </div>
-              <div class="button-row">
-                <button class="btn btn-small" id="update-catalog">Update from public lists</button>
-                <button class="btn btn-small" id="export-catalog">Export CSV</button>
-                <button class="btn btn-small" id="export-discovered">Export discovered</button>
-                <button class="btn btn-small" id="open-folder">Open data folder</button>
-                <button class="btn btn-small btn-danger-ghost" id="reset-catalog">Reset catalog</button>
-              </div>
+            <label class="row">
+              <span><strong>Locate new servers</strong><span>Looks up the city of servers you connect to and downloads new range lists every week.</span></span>
+              <span class="switch"><input type="checkbox" id="set-geo"><span></span></span>
+            </label>
+          </article>
+          <article class="card">
+            <div class="card-head"><h2>Server list</h2></div>
+            <dl class="kv" id="catalog-facts"></dl>
+            <p class="hint" id="catalog-status"></p>
+            <div class="buttons">
+              <button class="btn btn-primary" id="update-catalog">Update list</button>
+              <button class="btn" id="export-discovered">Export found servers</button>
+              <button class="btn btn-danger" id="reset-catalog">Reset list</button>
             </div>
-          </div>
-        </article>
-
+          </article>
+          <article class="card">
+            <div class="card-head"><div><h2>Rules backup</h2><p>The file contains your home location.</p></div></div>
+            <div class="buttons">
+              <button class="btn" id="export-policy">Export</button>
+              <button class="btn" id="import-policy">Import</button>
+              <button class="btn" id="open-folder">Open folder</button>
+              <input type="file" id="import-policy-file" accept=".yaml,.yml" hidden>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
   </main>
 </div>
 
-<div class="modal-backdrop" id="modal" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <h2 id="modal-title">Confirm</h2>
-    <p id="modal-text"></p>
-    <div class="modal-actions">
-      <button class="btn" id="modal-cancel">Cancel</button>
-      <button class="btn btn-primary" id="modal-confirm">Confirm</button>
-    </div>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <div class="dialog-foot">
+    <button class="btn" id="confirm-no">Cancel</button>
+    <button class="btn btn-primary" id="confirm-yes"></button>
   </div>
-</div>
+</dialog>
+<dialog id="wizard" class="wizard" aria-labelledby="wizard-title"></dialog>
 
-<div class="toast-stack" id="toasts" aria-live="polite"></div>
-<script src="world.js?v=2.1.4"></script>
-<script src="app.js?v=2.1.4"></script>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="world.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
-
-
-
-
-
-
-

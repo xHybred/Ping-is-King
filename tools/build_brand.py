@@ -1,272 +1,228 @@
-"""Build the app icon and the GitHub banner from code.
+"""Build the logo, app icon, README banner and donation buttons.
 
-Keeping the artwork as a script means the PNG/ICO files can be rebuilt after a
-palette change instead of being edited by hand. The mark is deliberately
-generic: a globe and a targeting reticle, no game artwork or logos.
+The banner shows docs/screenshots/regions.png, so retake the screenshots first.
 """
 
 from __future__ import annotations
 
-import math
+import io
+import struct
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 BRAND = ROOT / "docs" / "brand"
+UI = ROOT / "cod_region_filter" / "ui"
 FONTS = Path("C:/Windows/Fonts")
 
 INK = (11, 18, 32)
-PANEL = (17, 26, 43)
-LINE = (36, 48, 68)
-TEXT = (226, 232, 240)
-MUTED = (148, 163, 184)
-FAINT = (100, 116, 139)
-TEAL = (45, 212, 191)
-GREEN = (52, 211, 153)
-RED = (248, 113, 113)
-AMBER = (251, 191, 36)
+TEAL_TOP = (94, 234, 212)
+TEAL_BOTTOM = (20, 184, 166)
+PAGE = (11, 14, 19)
+LINE = (50, 60, 74)
+TEXT = (233, 238, 245)
+MUTED = (152, 164, 180)
+
+ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
-def font(name: str, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(FONTS / name), size)
+def font(size: int, style: str = "Display Semibold") -> ImageFont.FreeTypeFont:
+    try:
+        face = ImageFont.truetype(str(FONTS / "SegUIVar.ttf"), size)
+        face.set_variation_by_name(style)
+        return face
+    except (OSError, ValueError):
+        return ImageFont.truetype(str(FONTS / "seguisb.ttf"), size)
 
 
-def dashed_circle(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float,
-                  colour, width: int, dash: float = 14, gap: float = 12) -> None:
-    step = math.degrees((dash + gap) / r)
-    angle = 0.0
-    while angle < 360:
-        draw.arc(
-            [cx - r, cy - r, cx + r, cy + r],
-            start=angle,
-            end=min(angle + math.degrees(dash / r), 360),
-            fill=colour,
-            width=width,
-        )
-        angle += step
-
-
-def dashed_line(draw: ImageDraw.ImageDraw, start, end, colour, width: int,
-                dash: float = 12, gap: float = 10) -> None:
-    x1, y1 = start
-    x2, y2 = end
-    length = math.hypot(x2 - x1, y2 - y1)
-    if not length:
-        return
-    ux, uy = (x2 - x1) / length, (y2 - y1) / length
-    pos = 0.0
-    while pos < length:
-        stop = min(pos + dash, length)
-        draw.line(
-            [(x1 + ux * pos, y1 + uy * pos), (x1 + ux * stop, y1 + uy * stop)],
-            fill=colour,
-            width=width,
-        )
-        pos = stop + gap
-
-
-def draw_mark(size: int, background: bool = True) -> Image.Image:
-    """Crown over a reticle. Drawn at 4x then reduced so the edges stay smooth.
-
-    The crown carries the "Ping is King" tagline; the ring keeps the server
-    targeting idea readable at icon sizes.
-    """
-    s = size * 4
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    if background:
-        d.rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.22), fill=INK)
-    c = s / 2
-    ring = s * 0.335
-    stroke = max(2, int(s * 0.026))
-
-    d.ellipse([c - ring, c - ring, c + ring, c + ring], outline=MUTED, width=stroke)
-    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
-        d.line(
-            [
-                c + dx * ring * 1.08,
-                c + dy * ring * 1.08,
-                c + dx * ring * 1.30,
-                c + dy * ring * 1.30,
-            ],
-            fill=TEAL,
-            width=stroke,
-        )
-
-    top = c - s * 0.155
-    base = c + s * 0.170
-    left = c - s * 0.220
-    right = c + s * 0.220
-    shoulder = c - s * 0.055
-    valley = c + s * 0.035
-    crown = [
-        (left, base),
-        (left, shoulder),
-        (c - s * 0.110, valley),
-        (c, top),
-        (c + s * 0.110, valley),
-        (right, shoulder),
-        (right, base),
+def crown(size: int) -> list[list[tuple[float, float]]]:
+    """Three signal bars that form a crown, on whole pixels for this size."""
+    mid = size / 2
+    gap = max(1, round(size * 0.04))
+    inner = round(size * 0.115)
+    near, far = inner + gap, round(size * 0.345)
+    peak, shoulder, valley, base = (
+        round(size * part) for part in (0.21, 0.335, 0.54, 0.775)
+    )
+    middle = [
+        (mid - inner, base), (mid - inner, valley - round(size * 0.04)), (mid, peak),
+        (mid + inner, valley - round(size * 0.04)), (mid + inner, base),
     ]
-    d.polygon(crown, fill=TEAL)
-    for px, py in ((left, shoulder), (c, top), (right, shoulder)):
-        dot = s * 0.034
-        d.ellipse([px - dot, py - dot, px + dot, py + dot], fill=TEAL)
-
-    return img.resize((size, size), Image.LANCZOS)
+    left = [(mid - far, base), (mid - far, shoulder), (mid - near, valley), (mid - near, base)]
+    right = [(size - x, y) for x, y in left]
+    return [left, middle, right]
 
 
-def chip(draw, x, y, text, colour, fill, s, pad=14):
-    f = font("segoeui.ttf", int(17 * s))
-    left, top, right, bottom = draw.textbbox((0, 0), text, font=f)
-    w = (right - left) + pad * 2
-    h = (bottom - top) + pad * 1.1
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=h / 2, fill=fill)
-    draw.text((x + pad, y + h / 2), text, font=f, fill=colour, anchor="lm")
-    return w, h
+def gradient(width: int, height: int, top, bottom) -> Image.Image:
+    strip = Image.new("RGB", (1, height))
+    for y in range(height):
+        mix = y / max(1, height - 1)
+        strip.putpixel((0, y), tuple(round(a + (b - a) * mix) for a, b in zip(top, bottom)))
+    return strip.resize((width, height))
 
 
-def build_banner() -> Image.Image:
-    s = 2
-    w, h = 1280 * s, 640 * s
-    img = Image.new("RGB", (w, h), INK)
-    d = ImageDraw.Draw(img)
-
-    # Quiet vertical wash and dot grid.
-    for y in range(h):
-        mix = y / h
-        d.line(
-            [(0, y), (w, y)],
-            fill=(
-                int(11 + 6 * mix),
-                int(18 + 8 * mix),
-                int(32 + 12 * mix),
-            ),
-        )
-    for gx in range(0, w, 40 * s):
-        for gy in range(0, h, 40 * s):
-            d.point((gx, gy), fill=(22, 32, 50))
-
-    mark = draw_mark(84, background=False)
-    img.paste(mark, (72 * s, 66 * s), mark)
-    title_f = font("seguisb.ttf", 34 * s)
-    d.text((176 * s, 62 * s), "COD Ping King", font=title_f, fill=TEXT)
-    d.text(
-        (177 * s, 106 * s),
-        "Ping is King",
-        font=font("seguisb.ttf", 20 * s),
-        fill=TEAL,
+def rounded_mask(width: int, height: int, radius: float, scale: int = 4) -> Image.Image:
+    mask = Image.new("L", (width * scale, height * scale), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, width * scale - 1, height * scale - 1), radius=radius * scale, fill=255
     )
-    d.text(
-        (177 * s, 138 * s),
-        "Server filter for Call of Duty on Windows",
-        font=font("segoeui.ttf", 15 * s),
-        fill=MUTED,
+    return mask.resize((width, height), Image.LANCZOS)
+
+
+def mark(size: int) -> Image.Image:
+    scale = 8 if size <= 256 else 3
+    image = gradient(size, size, TEAL_TOP, TEAL_BOTTOM).convert("RGBA")
+    image.putalpha(rounded_mask(size, size, size * 0.225, scale))
+    shape = Image.new("L", (size * scale, size * scale), 0)
+    draw = ImageDraw.Draw(shape)
+    soft = size * 0.014 if size >= 48 else 0
+    for bar in crown(size):
+        points = [(x * scale, y * scale) for x, y in inset(bar, soft)]
+        if not soft:
+            # Pillow fills the far edge as well, which would blur it by one step.
+            right, base = max(x for x, _ in points), max(y for _, y in points)
+            points = [(x - (x == right), y - (y == base)) for x, y in points]
+        draw.polygon(points, fill=255)
+        if soft:
+            radius = soft * scale
+            draw.line(points + points[:2], fill=255, width=round(radius * 2), joint="curve")
+            for x, y in points:
+                draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
+    shape = shape.resize((size, size), Image.BOX)
+    image.paste(Image.new("RGBA", (size, size), INK + (255,)), (0, 0), shape)
+    return image
+
+
+def inset(points, distance: float):
+    """Move every edge of a convex shape inwards by the same distance."""
+    if not distance:
+        return points
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
+    side = 1 if area > 0 else -1
+    edges = []
+    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]):
+        length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+        nx, ny = -(y2 - y1) / length * side, (x2 - x1) / length * side
+        edges.append((nx, ny, nx * x1 + ny * y1 + distance))
+    out = []
+    for (a, b, c), (d, e, f) in zip(edges[-1:] + edges[:-1], edges):
+        det = a * e - b * d
+        out.append(((c * e - b * f) / det, (a * f - c * d) / det))
+    return out
+
+
+def svg_paths() -> str:
+    return "".join(
+        "M" + " ".join(f"{x:g} {y:g}" for x, y in (
+            (round(x, 1), round(y, 1)) for x, y in inset(bar, 512 * 0.014)
+        )) + "z"
+        for bar in crown(512)
     )
-
-    d.text((72 * s, 206 * s), "Play on the servers", font=font("seguisb.ttf", 54 * s), fill=TEXT)
-    d.text((72 * s, 270 * s), "you choose.", font=font("seguisb.ttf", 54 * s), fill=TEAL)
-
-    bullets = [
-        "Pick regions, or set a radius",
-        "Block a server after a bad match",
-        "Lobby and account traffic always allowed",
-    ]
-    by = 370 * s
-    for line in bullets:
-        d.ellipse([72 * s, by + 4 * s, 84 * s, by + 16 * s], fill=TEAL)
-        d.text((100 * s, by), line, font=font("segoeui.ttf", 20 * s), fill=MUTED)
-        by += 42 * s
-
-    d.text(
-        (72 * s, 548 * s),
-        "Windows 10 / 11     Streamer mode",
-        font=font("segoeui.ttf", 16 * s),
-        fill=FAINT,
-    )
-
-    # Right panel: allowlist diagram.
-    px1, py1, px2, py2 = 624 * s, 64 * s, 1208 * s, 576 * s
-    d.rounded_rectangle([px1, py1, px2, py2], radius=26 * s, fill=PANEL, outline=LINE, width=2 * s)
-    d.text(
-        (660 * s, 96 * s),
-        "HOW IT WORKS",
-        font=font("seguisb.ttf", 15 * s),
-        fill=FAINT,
-    )
-
-    home = (780 * s, 356 * s)
-    dashed_circle(d, home[0], home[1], 152 * s, (45, 212, 191, 90), 2 * s)
-
-    nodes = [
-        ((988 * s, 214 * s), "Virginia", "28 ms", GREEN),
-        ((1032 * s, 356 * s), "New York", "31 ms", GREEN),
-        ((1096 * s, 470 * s), "California", "68 ms", RED),
-    ]
-    for (nx, ny), name, ping, colour in nodes:
-        blocked = colour == RED
-        if blocked:
-            dashed_line(d, home, (nx, ny), RED, 2 * s, dash=10 * s, gap=8 * s)
-        else:
-            d.line([home, (nx, ny)], fill=GREEN, width=3 * s)
-        rad = 13 * s
-        d.ellipse([nx - rad, ny - rad, nx + rad, ny + rad], fill=colour)
-        d.ellipse([nx - rad * 1.9, ny - rad * 1.9, nx + rad * 1.9, ny + rad * 1.9],
-                  outline=colour, width=2 * s)
-        d.text((nx + 24 * s, ny - 20 * s), name, font=font("seguisb.ttf", 17 * s), fill=TEXT)
-        d.text((nx + 24 * s, ny + 2 * s), ping, font=font("segoeui.ttf", 15 * s), fill=colour)
-        if blocked:
-            d.line([nx - 8 * s, ny - 8 * s, nx + 8 * s, ny + 8 * s], fill=INK, width=3 * s)
-            d.line([nx - 8 * s, ny + 8 * s, nx + 8 * s, ny - 8 * s], fill=INK, width=3 * s)
-
-    hr = 22 * s
-    d.ellipse([home[0] - hr, home[1] - hr, home[0] + hr, home[1] + hr], fill=TEAL)
-    d.ellipse([home[0] - hr - 8 * s, home[1] - hr - 8 * s, home[0] + hr + 8 * s, home[1] + hr + 8 * s],
-              outline=(45, 212, 191, 120), width=2 * s)
-    d.text((home[0] - 10 * s, home[1] + 44 * s), "You", font=font("seguisb.ttf", 18 * s), fill=TEXT)
-    d.text((home[0] - 10 * s, home[1] + 68 * s), "Home", font=font("segoeui.ttf", 15 * s), fill=MUTED)
-
-    d.text(
-        (660 * s, 514 * s),
-        "Nearby servers stay. The rest are dropped.",
-        font=font("segoeui.ttf", 17 * s),
-        fill=MUTED,
-    )
-    return img.resize((1280, 640), Image.LANCZOS)
 
 
 def build_svg() -> str:
-    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="COD Ping King">
-  <rect width="512" height="512" rx="112" fill="#0b1220"/>
-  <circle cx="256" cy="256" r="172" fill="none" stroke="#94a3b8" stroke-width="13"/>
-  <g stroke="#2dd4bf" stroke-width="13" stroke-linecap="round">
-    <path d="M256 66v34M256 412v34M66 256h34M412 256h34"/>
-  </g>
-  <polygon points="143,343 143,228 199,274 256,177 313,274 369,228 369,343" fill="#2dd4bf"/>
-  <circle cx="143" cy="228" r="17" fill="#2dd4bf"/>
-  <circle cx="256" cy="177" r="17" fill="#2dd4bf"/>
-  <circle cx="369" cy="228" r="17" fill="#2dd4bf"/>
-</svg>
-"""
+    top, bottom, ink = ("#%02x%02x%02x" % colour for colour in (TEAL_TOP, TEAL_BOTTOM, INK))
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="COD Ping King">\n'
+        '  <linearGradient id="tile" x2="0" y2="1">'
+        f'<stop stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient>\n'
+        '  <rect width="512" height="512" rx="115" fill="url(#tile)"/>\n'
+        f'  <path d="{svg_paths()}" fill="{ink}" stroke="{ink}" stroke-width="{512 * 0.028:.1f}" stroke-linejoin="round"/>\n'
+        "</svg>\n"
+    )
+
+
+def build_icon() -> bytes:
+    """Pillow would scale one image to every size, which blurs the small ones."""
+    images = []
+    for size in ICON_SIZES:
+        data = io.BytesIO()
+        mark(size).save(data, "PNG")
+        images.append((size, data.getvalue()))
+    offset = 6 + 16 * len(images)
+    header, body = struct.pack("<HHH", 0, 1, len(images)), b""
+    for size, data in images:
+        header += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), offset + len(body))
+        body += data
+    return header + body
+
+
+def build_banner() -> Image.Image:
+    width, height = 2560, 1280
+    image = gradient(width, height, (17, 24, 36), PAGE)
+
+    glow = Image.new("L", (width // 8, height // 8), 0)
+    ImageDraw.Draw(glow).ellipse((150, 10, 330, 170), fill=70)
+    glow = glow.filter(ImageFilter.GaussianBlur(32)).resize((width, height), Image.BICUBIC)
+    image.paste(Image.new("RGB", (width, height), TEAL_BOTTOM), (0, 0), glow)
+
+    shot = Image.open(ROOT / "docs" / "screenshots" / "regions.png").convert("RGB")
+    shown = 1840
+    shot = shot.resize((shown, round(shot.height * shown / shot.width)), Image.LANCZOS)
+    x, y, radius = 1180, 170, 28
+    shadow = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        (x, y + 30, x + shot.width, y + 30 + shot.height), radius=radius, fill=190
+    )
+    image.paste(Image.new("RGB", (width, height), (0, 0, 0)), (0, 0), shadow.filter(ImageFilter.GaussianBlur(50)))
+    frame = Image.new("RGB", (shot.width + 4, shot.height + 4), LINE)
+    image.paste(frame, (x - 2, y - 2), rounded_mask(*frame.size, radius + 2, 2))
+    image.paste(shot, (x, y), rounded_mask(*shot.size, radius, 2))
+
+    draw = ImageDraw.Draw(image)
+    logo = mark(144)
+    image.paste(logo, (140, 170), logo)
+    draw.text((320, 242), "COD Ping King", font=font(68), fill=TEXT, anchor="lm")
+    draw.text((132, 620), "Play on the", font=font(148), fill=TEXT, anchor="ls")
+    draw.text((132, 784), "servers you", font=font(148), fill=TEXT, anchor="ls")
+    draw.text((132, 948), "choose", font=font(148), fill=TEAL_TOP, anchor="ls")
+    draw.text((140, 1088), "Server filter for Call of Duty on Windows", font=font(44, "Display"), fill=MUTED, anchor="ls")
+    return image
+
+
+def heart(draw: ImageDraw.ImageDraw, x: float, y: float, size: float, colour) -> None:
+    half = size / 2
+    draw.ellipse((x - half, y - half, x + size * 0.04, y + size * 0.04), fill=colour)
+    draw.ellipse((x - size * 0.04, y - half, x + half, y + size * 0.04), fill=colour)
+    draw.polygon(
+        [(x - size * 0.43, y - size * 0.06), (x, y - size * 0.3), (x + size * 0.43, y - size * 0.06), (x, y + half)],
+        fill=colour,
+    )
+
+
+def cup(draw: ImageDraw.ImageDraw, x: float, y: float, size: float, colour) -> None:
+    half = size / 2
+    draw.arc((x + size * 0.12, y - size * 0.30, x + size * 0.62, y + size * 0.16), -100, 100, fill=colour, width=round(size * 0.11))
+    draw.rounded_rectangle((x - half, y - size * 0.4, x + size * 0.34, y + size * 0.4), radius=size * 0.2, fill=colour)
+    draw.rectangle((x - half, y - size * 0.4, x + size * 0.34, y), fill=colour)
+    heart(draw, x - size * 0.08, y + size * 0.01, size * 0.42, (255, 94, 91))
+
+
+def build_button(label: str, icon, colour) -> Image.Image:
+    scale, height = 4, 156
+    face = font(56 * scale)
+    text = face.getlength(label) / scale
+    width = round(56 + 64 + 28 + text + 56)
+    image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle(
+        (0, 0, width * scale - 1, height * scale - 1), radius=36 * scale,
+        fill=(18, 22, 29, 255), outline=LINE + (255,), width=3 * scale,
+    )
+    icon(draw, 88 * scale, height / 2 * scale, 60 * scale, colour)
+    draw.text((148 * scale, height / 2 * scale), label, font=face, fill=TEXT, anchor="lm")
+    return image.resize((width, height), Image.LANCZOS)
 
 
 def main() -> None:
-    BRAND.mkdir(parents=True, exist_ok=True)
-    (ROOT / "packaging").mkdir(exist_ok=True)
-
-    logo = draw_mark(1024)
-    logo.save(BRAND / "logo.png")
+    mark(1024).save(BRAND / "logo.png")
+    mark(64).save(UI / "icon.png")
     (BRAND / "logo.svg").write_text(build_svg(), encoding="utf-8")
-
-    ico_sizes = [16, 24, 32, 48, 64, 128, 256]
-    logo.resize((256, 256), Image.LANCZOS).save(
-        ROOT / "packaging" / "icon.ico",
-        format="ICO",
-        sizes=[(size, size) for size in ico_sizes],
-    )
-
-    build_banner().save(BRAND / "banner.png")
+    (ROOT / "packaging" / "icon.ico").write_bytes(build_icon())
+    build_banner().save(BRAND / "banner.png", optimize=True)
+    build_button("Support on Patreon", heart, (255, 110, 92)).save(BRAND / "donate-patreon.png")
+    build_button("Buy me a Ko-fi", cup, TEXT).save(BRAND / "donate-kofi.png")
     print("brand assets written")
 
 

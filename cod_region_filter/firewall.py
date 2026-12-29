@@ -17,7 +17,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Iterable
 
-from . import paths, wfp
+from . import cidr, paths, wfp
 
 # Addresses per filter. Windows evaluates one large filter faster than many
 # small ones, but a changed address rewrites the whole filter it sits in.
@@ -43,56 +43,31 @@ def available() -> bool:
 
 def nets(cidrs: Iterable[str]) -> Nets:
     """Merge ranges into the fewest (network, mask) pairs. IPv4 only."""
-    parsed = []
-    for cidr in cidrs:
-        try:
-            net = ipaddress.ip_network(cidr, strict=False)
-        except ValueError:
-            continue
-        if net.version == 4:
-            parsed.append(net)
     return tuple(
-        (int(net.network_address), int(net.netmask))
-        for net in ipaddress.collapse_addresses(parsed)
+        (network, cidr.mask(prefix))
+        for low, high in cidr.spans(cidrs)
+        for network, prefix in cidr.blocks(low, high)
     )
 
 
 def subtract(cidrs: Iterable[str], keep: Iterable[str]) -> list[str]:
     """Return ``cidrs`` without any address that is inside ``keep``."""
-
-    def spans(items: Iterable[str]) -> list[tuple[int, int]]:
-        found = []
-        for cidr in items:
-            net = ipaddress.ip_network(cidr, strict=False)
-            if net.version == 4:
-                found.append((int(net.network_address), int(net.broadcast_address)))
-        return sorted(found)
-
-    holes = spans(keep)
-    out: list[str] = []
+    holes = cidr.spans(keep)
+    left: list[tuple[int, int]] = []
     first = 0
-    for low, high in spans(cidrs):
+    for low, high in cidr.spans(cidrs):
         while first < len(holes) and holes[first][1] < low:
             first += 1
         index = first
         while low <= high and index < len(holes) and holes[index][0] <= high:
             hole_low, hole_high = holes[index]
             if hole_low > low:
-                out += _summary(low, hole_low - 1)
+                left.append((low, hole_low - 1))
             low = max(low, hole_high + 1)
             index += 1
         if low <= high:
-            out += _summary(low, high)
-    return out
-
-
-def _summary(low: int, high: int) -> list[str]:
-    return [
-        str(net)
-        for net in ipaddress.summarize_address_range(
-            ipaddress.IPv4Address(low), ipaddress.IPv4Address(high)
-        )
-    ]
+            left.append((low, high))
+    return [cidr.text(*block) for span in left for block in cidr.blocks(*span)]
 
 
 @dataclass(frozen=True)

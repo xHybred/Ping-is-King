@@ -10,12 +10,12 @@ log = logging.getLogger("cod-ping-king")
 
 TITLE = "COD Ping King"
 
-# caption, text, border, dark fallback for Windows 10
+# caption, text, border, dark fallback for Windows 10. The caption is --bg in ui/styles.css.
 THEMES = {
-    "midnight": ("#12151a", "#e8edf4", "#232931", True),
-    "onyx": ("#121214", "#ececee", "#26262b", True),
-    "ember": ("#141110", "#f1eae3", "#29221e", True),
-    "light": ("#f3f5f8", "#151b23", "#dfe4ec", False),
+    "midnight": ("#0b0e13", "#e9eef5", "#1e2530", True),
+    "onyx": ("#0b0b0c", "#ededef", "#222226", True),
+    "ember": ("#0d0b0a", "#f2ebe4", "#28201c", True),
+    "light": ("#f2f4f7", "#131820", "#e0e5ec", False),
 }
 
 LEGACY = {
@@ -28,6 +28,12 @@ LEGACY = {
 def normalise(name: str) -> str:
     """Map names saved by 1.0.2 previews to the released ones."""
     return LEGACY.get(name, name)
+
+
+def background(name: str) -> str:
+    """Window colour shown until the page has painted."""
+    return THEMES.get(normalise(name), THEMES["midnight"])[0]
+
 
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DWMWA_BORDER_COLOR = 34

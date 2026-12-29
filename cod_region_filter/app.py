@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import paths
 from . import hotkey as hotkey_mod
-from .titlebar import TITLE as WINDOW_TITLE, apply as apply_titlebar
+from .titlebar import TITLE as WINDOW_TITLE, apply as apply_titlebar, background
 
 MUTEX_NAME = "Local\\CODPingKing.SingleInstance"
 ERROR_ALREADY_EXISTS = 183
@@ -143,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         width=1240,
         height=820,
         min_size=(1040, 700),
-        background_color="#101215",
+        background_color=background(state.config.get("theme", "midnight")),
         text_select=True,
         hidden=start_hidden,
     )
@@ -156,11 +156,15 @@ def main(argv: list[str] | None = None) -> int:
             tray_ctl.stop()
         log.info("window closed")
 
+    def paint_titlebar() -> None:
+        apply_titlebar(state.config.get("theme", "midnight"))
+
     def show_window() -> None:
         if quitting:
             return
         window.show()
         window.restore()
+        paint_titlebar()
 
     def toggle_filtering(on: bool) -> None:
         state.set_setting("filtering", bool(on))
@@ -192,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             quit_app,
             filtering=bool(state.config.get("filtering", True)),
         )
+        state.on_filtering = tray_ctl.set_filtering
 
     hotkey_ctl = None
     if os.name == "nt":
@@ -212,11 +217,12 @@ def main(argv: list[str] | None = None) -> int:
         return True
 
     def after_start() -> None:
-        apply_titlebar(state.config.get("theme", "midnight"))
         if start_hidden and tray_ctl is not None:
             window.hide()
             tray_ctl.show()
 
+    # Colouring fails silently until the native window exists.
+    window.events.shown += paint_titlebar
     window.events.closed += on_closed
     window.events.closing += on_closing
     try:

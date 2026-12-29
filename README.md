@@ -46,7 +46,7 @@ searches take too long, widen the radius or add a region.
 
 ## Install
 
-1. Download `COD-Ping-King-2.1.4.exe` from the releases page.
+1. Download `COD-Ping-King-2.2.0.exe` from the releases page.
 2. Run it and allow the administrator prompt.
 3. Pick a desktop shortcut if you want one; the Start menu entry is always
    created.
@@ -59,7 +59,8 @@ them.
 ## Updates
 
 The app checks GitHub Releases when it starts, and you can run the same check from
-Settings. When a newer version exists, a banner offers **Install now** or **Later**.
+Settings. When a newer version exists, **Update to** appears above the filtering
+switch.
 Installing downloads the release, verifies the SHA-256 digest when GitHub
 publishes one for the asset, closes the app, runs the installer silently, and
 opens the app again.
@@ -74,20 +75,19 @@ Click any screenshot to open the full-resolution version.
 
 ### 1. Check the basics
 
-The first screen confirms that the game was detected, that the app is running
-elevated, and that the catalog is ready.
+The first screen shows whether the game is running, whether the app has
+administrator rights and how many server ranges it knows. The game can be started
+later.
 
-<a href="docs/screenshots/setup-1.png"><img src="docs/screenshots/setup-1.png" alt="Setup step 1: game, administrator and catalog checks" width="100%"></a>
+<a href="docs/screenshots/setup-1.png"><img src="docs/screenshots/setup-1.png" alt="Setup step 1: game, administrator rights and known servers" width="100%"></a>
 
-If that check fails, close the app and start it with **Run as administrator**.
-Without elevation it can still show the catalog, but it can neither observe
-traffic nor filter.
+If **Administrator** says No, close the app and start it with **Run as
+administrator**. Without those rights it cannot watch traffic or block servers.
 
 ### 2. Set your home location
 
-Click **Detect location**. If the lookup fails, close the wizard and click your
-area on the map; you can also move it later on Regions. The radius and the
-recommendations measure from this point.
+Click **Detect location**. If it fails, skip the step and double-click your area on
+the Regions map later. The radius and the recommendations measure from this point.
 
 <a href="docs/screenshots/setup-2.png"><img src="docs/screenshots/setup-2.png" alt="Setup step 2: home location" width="100%"></a>
 
@@ -97,9 +97,8 @@ is sent.
 ### 3. Accept the recommended regions
 
 The wizard lists the regions it recommends, with ping where it has a
-measurement. Click **Use recommended** to allow them all; you can fine-tune the
-list later on Regions. That switches the policy to allowlist mode and blocks
-servers outside those regions.
+measurement. **Allow these regions** allows them all and blocks servers everywhere
+else. You can change the list later on Regions.
 
 <a href="docs/screenshots/setup-3.png"><img src="docs/screenshots/setup-3.png" alt="Setup step 3: recommended regions" width="100%"></a>
 
@@ -109,87 +108,88 @@ Start the game and play a match.
 
 ### Dashboard
 
-The dashboard shows filtering state, the current server with its city and
-provider, the deciding rule, latency and packet counts, and recent matches.
-Latency comes from the pings the game sends to a datacenter before you join, so
-it stays empty for a datacenter the game never pinged.
-**Block** adds a match's server to the deny list; the same button turns into
-**Unblock**.
+The dashboard shows the server you are on with its city, hosting company, ping and
+the reason it is allowed, next to your regions and your last ten matches. The ping
+comes from the pings the game sends to a datacenter before you join, so it stays
+empty for a datacenter the game never pinged.
+
+**Block** next to a match keeps you off that server from then on; the same button
+turns into **Unblock**. The switch in the bottom left corner turns filtering on and
+off from any screen.
 
 If three matches in ten minutes are blocked and none is allowed, the dashboard
 shows a **No allowed server found** banner naming the city. From there you can
-allow that region or pause filtering. This is what happens when every server the
+allow that region or turn filtering off. This is what happens when every server the
 game is willing to place you on is outside your list; the banner stops the queue
 from repeating the same blocked join indefinitely.
 
 ### Regions
 
-The map shows catalogued servers as dots: green for allowed, red for blocked.
-The list on the right is grouped by country and shows the observed ping for each
-region. The slider sets a radius in kilometres; everything inside is allowed.
-Drag to pan, scroll to zoom, and double-click to set home.
+Tick a region to allow it. The list is sorted by the ping you had there, and a
+country's checkbox switches all of its regions. **Allow near home** allows
+everything within a radius around your home.
+
+The map shows the same places as dots, green for allowed and red for blocked. Drag
+to pan, scroll to zoom, click a dot to find it in the list and double-click to set
+your home.
 
 <a href="docs/screenshots/regions.png"><img src="docs/screenshots/regions.png" alt="Regions screen" width="100%"></a>
 
-In allowlist mode, checking a region allows it. In blocklist mode, checking a
-region blocks it and everything else stays reachable. The header and the allowlist
-card both show which mode you are in.
+With `mode: blocklist` in the rules file, every region starts ticked and unticking
+one blocks it.
 
 ### Servers
 
-This lists everything the app has seen or imported: city, provider, region,
-ping, bytes and verdict. Search by city, address or provider, filter by verdict,
-sort any column. The CSV export contains the same rows.
+This lists every server range the app knows, with its city, hosting company, ping,
+traffic and whether it is allowed. Search by city, company or address and click a
+column to sort. The table shows the first 200 matches; the CSV export contains all
+ranges.
 
-The **Providers** card groups the catalog by hosting company, with server count,
-regions covered, observed ping and traffic. Each row can be **No rule**, **Allow
-only** or **Block**. A provider rule narrows the regions you already allow; it
-does not widen them, and a block beats an allow. Ranges with no provider pass.
+**Hosting companies** groups the same ranges by company. **Block** keeps you off a
+company's servers. **Only** limits you to the companies set to Only. Your regions
+still apply, and ranges with no known company pass.
 Game services are excluded from block rules. Steam relay traffic is not, since
-it shares hosting ranges with match servers, so a provider block can leave a
+it shares hosting ranges with match servers, so blocking a company can leave a
 lobby on "Waiting for relay".
 
 <a href="docs/screenshots/servers.png"><img src="docs/screenshots/servers.png" alt="Servers screen" width="100%"></a>
 
 ### Rules
 
-A live editor for the policy YAML. Bad YAML is rejected with a line number, and
-the evaluation order sits next to the editor. The same file can be exported and
-imported under Settings.
+An editor for the rules file, with the rules in effect and the order they are
+checked in next to it. A file with errors is not saved; the message names the line.
+Settings can export and import the same file.
 
 <a href="docs/screenshots/rules.png"><img src="docs/screenshots/rules.png" alt="Rules screen" width="100%"></a>
 
 ### Settings
 
-**Interface** has theme, window behaviour and streamer mode. **Minimize to tray**
-is on by default; turn it off if the close button should exit.
-
-**Startup** registers a logon task that runs elevated and minimized. A Run key
-cannot show a UAC prompt at sign-in, so the task is the only way to start
-hidden. **Filter when the app starts** restores the last pause state.
-
-**Filtering** has the rule for unclassified endpoints. **Reset filtering
-options** restores it. Regions and provider rules are not touched.
-
-**Rules and data** combines policy export and import with catalog refresh, CSV
-and discovered-server export, the data folder and catalog reset.
+- **Start with Windows** registers a logon task that runs elevated and opens in the
+  tray. A Run key cannot show a UAC prompt at sign-in.
+- **Keep running when closed** is on by default. Turn it off if the close button
+  should exit.
+- **Until a server is located** decides whether servers with no known location are
+  allowed or blocked. Setup sets it to Block.
+- **Locate new servers** looks up the city of servers you connect to and downloads
+  the Vultr and Google Cloud lists once a week.
+- **Server list** updates, exports or resets the known ranges.
+- **Rules backup** exports and imports the rules file.
 
 <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" alt="Settings screen" width="100%"></a>
 
 ### Diagnostics
 
-Diagnostics lists version, elevation, traffic capture state,
-watched ports, number of blocked ranges, observed packet rate, service pins, policy
-mode and match count. Copy diagnostics, Copy log, Open log folder and Export
-diagnostics sit at the top; Export writes the same text to Documents. Servers
-blocked this session are in their own table with reason and time.
+Diagnostics shows what the app is doing: administrator rights, the game it found,
+how many address ranges are blocked, matches and packets this session, and the
+servers it blocked with reason and time. **Save report** writes the full details to
+Documents and **Copy report** copies the same text.
 
 The log records startup settings, policy loads and saves, match starts and ends,
 and blocked servers. Scan bursts are collapsed into one line, and Copy log
 includes the previous rotation when the current file is short.
 
 Ctrl+1 through Ctrl+6 switch screens, Ctrl+F focuses search, and Ctrl+Alt+P
-toggles filtering without leaving the game.
+turns filtering on or off without leaving the game.
 
 <a href="docs/screenshots/diagnostics.png"><img src="docs/screenshots/diagnostics.png" alt="Diagnostics screen" width="100%"></a>
 
@@ -218,8 +218,8 @@ publish. A change to your rules or to the catalog takes effect within about a
 second, including on a server you are connected to.
 
 A server nobody has located yet is let through until it looks like a real
-session. If the unclassified rule is set to deny, that address is then blocked on
-its own while the app looks up where it is.
+session. If **Until a server is located** is set to Block, that address is then
+blocked on its own while the app looks up where it is.
 
 Lobby and voice ports (3074, 3478, 4379-4380 and 27000-27199) stay open on ranges
 that are only outside your allowlist, because relays share hosts with match
@@ -253,7 +253,7 @@ from the build-time lookup. Names are collapsed onto the four families that host
 most Call of Duty servers (Google Cloud, Microsoft Azure, Amazon Web Services,
 Vultr) plus the smaller hosts that appear in the lists.
 
-**Settings -> Update from public lists** pulls all four lists and merges new
+**Settings > Update list** pulls all four lists and merges new
 ranges without overwriting what the app has already learned.
 
 ## Privacy and streamer mode
@@ -262,15 +262,15 @@ The app shows your home coordinates and the addresses of servers you connect to.
 Either is enough to work out roughly where you live, so both are on screen by
 default.
 
-**Settings -> Streamer mode** hides:
+**Settings > Streamer mode** hides:
 
 - home coordinates and the map marker and ring,
 - server addresses in the current match, the Servers table and recent matches,
-- policy text, its path and diagnostic paths,
-- Block and Unblock buttons, so a masked address cannot be submitted.
+- the rules text and file paths,
+- the Block buttons next to recent matches.
 
-Filtering and region selection keep working. Policy editing and export are
-disabled while it is on because the YAML contains your coordinates. Turn streamer
+Filtering and region selection keep working. Editing and exporting rules are
+disabled while it is on because the file contains your coordinates. Turn streamer
 mode on after setup; the wizard needs your real location.
 
 The app talks to these services:
@@ -280,14 +280,14 @@ The app talks to these services:
   lists,
 - GitHub for public list updates and release checks.
 
-Turning off **Resolve new endpoints** in Settings also stops the weekly range downloads.
+Turning off **Locate new servers** in Settings also stops the weekly range downloads.
 Location lookups also return the network operator for that address, which
 is how the Servers screen knows who hosts it. There is no telemetry and no
 account.
 
 ## Troubleshooting
 
-**"Administrator required" banner.** Close the app and start it again elevated.
+**"The app needs administrator rights".** Click **Restart as administrator**.
 The installer launches it elevated, but a shortcut you made yourself may not.
 
 **Game not detected.** It matches `cod.exe`, `cod_hq.exe`, `modernwarfare.exe`,
@@ -303,19 +303,19 @@ running, run `sc stop WinDivert` and `sc delete WinDivert` in an elevated
 terminal, or reboot. The app also removes the stale service at startup when it
 runs elevated.
 
-**The wizard lists no ping-based recommendations.** It only shows regions under
-40 ms, so a fresh catalog says "No ping data yet". **Use recommended** still
-works: it falls back to the nearest regions, or the densest ones when no home is
-set. Run **Settings -> Update from public lists** for better data.
+**Setup lists regions without a ping.** It recommends regions where you had 40 ms or
+less. Before your first matches it lists the six nearest to your home, or the six
+with the most servers when no home is set. **Use recommended** on Regions picks
+again once you have played.
 
 **Stuck searching.** Check that at least one region is still allowed, then widen
 the radius or add a region. If the game keeps finding the
-same blocked city, the dashboard banner offers to allow it or pause filtering.
+same blocked city, a banner offers to allow it or turn filtering off.
 
 **Stuck on "Waiting for relay".** Relay and lobby hosts run on the same hosting
 providers as match servers. A relay on an unusual port, or in a region or range
-you denied, is blocked along with them. Set the provider back to **No rule** or
-remove the deny rule.
+you denied, is blocked along with them. Set the company back to **Allow** under
+Servers > Hosting companies or remove the deny rule.
 
 **"Unable to connect to online services."** Something is blocking a service
 endpoint. Game services are pinned at startup; if the host list could not be
@@ -327,9 +327,9 @@ service before copying, so an upgrade from 1.3.x does not leave one behind. If
 Setup reports access denied on `WinDivert64.sys`, reboot and run it again; the
 old driver stays loaded until the service is gone.
 
-**"Traffic capture unavailable" banner.** Click **Retry capture** first. If that
-fails, the error under **Diagnostics** names the reason; copy it when asking for
-help. Reinstalling fixes a missing capture library.
+**"The app can't see game traffic".** Click **Try again** first. If that fails, use
+**Copy report** under Diagnostics when asking for help. Reinstalling fixes a missing
+capture library.
 
 ## Limitations
 
@@ -414,11 +414,11 @@ Build the installer with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" packaging\installer.iss
 ```
 
-Output: `dist\installer\COD-Ping-King-2.1.4.exe`. Close a running copy before
+Output: `dist\installer\COD-Ping-King-2.2.0.exe`. Close a running copy before
 rebuilding into `dist`, or Windows locks the bundled DLLs. If that happens, build
 to `dist-next` and pass `/DDistDir=..\dist-next` to ISCC.
 
-The logo and banner are generated from code:
+Rebuild the logo, icon, banner and donation buttons:
 
 ```bat
 python tools\build_brand.py
@@ -456,6 +456,7 @@ cod_region_filter/
   legacy.py    WinDivert service cleanup
   catalog.py   SQLite range catalog and clustering
   catalog_update.py  public list download and parsing
+  cidr.py      IPv4 range arithmetic
   engine.py    flow tracking and match detection
   firewall.py  keeps the block filters in step with the policy
   games.py     process and UDP port discovery

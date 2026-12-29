@@ -43,14 +43,13 @@ class Api:
             "summary": status["summary"],
             "state": status["state"],
             "capture": status["capture"],
+            "firewall": status["firewall"],
             "catalog_update": status["catalog_update"],
             "update": status["update"],
             "matches": self.state.matches_payload(10),
             "stats": self.state.catalog.stats(),
             "regions": self.state.regions_payload(),
             "clusters": self.state.clusters_payload(),
-            "servers": self.state.servers_payload(limit=200),
-            "providers": self.state.providers_payload(),
             "paths": shown_paths,
         }
 
@@ -64,12 +63,23 @@ class Api:
             "elevated": status["elevated"],
             "driver": status["driver"],
             "driver_error": status["driver_error"],
+            "policy_error": status["policy_error"],
             "summary": status["summary"],
             "catalog_update": status["catalog_update"],
             "update": status["update"],
             "matches": self.state.matches_payload(10),
             "regions": self.state.regions_payload(),
         }
+
+    def get_servers(
+        self, query: str = "", show: str = "all", sort: str = "bytes", descending: bool = True
+    ) -> dict:
+        return self.state.servers_payload(
+            str(query or ""), str(show), str(sort), bool(descending)
+        )
+
+    def get_providers(self) -> dict:
+        return self.state.providers_payload()
 
     def save_policy(self, text: str) -> dict:
         return self.state.save_policy_text(text)
