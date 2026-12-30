@@ -177,8 +177,6 @@ class AppState:
         self._apply_hosts()
         self._log_policy("loaded")
 
-    # -- setup -----------------------------------------------------------
-
     def _load_policy(self) -> policy_mod.Policy:
         path = paths.policy_path()
         if not path.exists():
@@ -278,8 +276,7 @@ class AppState:
             self.capture.join(timeout=2)
         self.firewall.close()
         if self._capture_started and self.elevated:
-            # WinDivert is no longer used, but an upgrade may still have left
-            # the service behind.
+            # An upgrade from 1.x may have left the WinDivert service behind.
             unload_driver(self.log)
         thread = self._tick_thread
         if thread is not None and thread is not threading.current_thread():
@@ -294,8 +291,6 @@ class AppState:
         except Exception as exc:
             self.log(f"final flush failed: {exc}")
         self.catalog.close()
-
-    # -- workers ---------------------------------------------------------
 
     def _tick_loop(self) -> None:
         last_flush = 0.0
@@ -317,10 +312,8 @@ class AppState:
             if now - last_refresh > 5.0:
                 last_refresh = now
                 if self.catalog.version != self._seen_version:
-                    # Regrouping clusters and recompiling the policy is a few
-                    # milliseconds of SQLite and dict work. Doing it on a timer
-                    # instead of on change was taking the GIL away from capture
-                    # every five seconds while the game was running.
+                    # Only on change: this holds the GIL for a few milliseconds,
+                    # and capture needs it while the game runs.
                     self._seen_version = self.catalog.version
                     seen_traffic = self.catalog.traffic
                     last_traffic = now
@@ -429,8 +422,6 @@ class AppState:
             _write_json(paths.config_path(), self.config)
         if exes:
             self.firewall.request(exes, self._block_plan())
-
-    # -- published host ranges -------------------------------------------
 
     def _refresh_hosts(self, force: bool = False) -> list[dict]:
         """Fetch the hosts' range lists when the stored copy is old."""
@@ -554,8 +545,6 @@ class AppState:
             )
         out.sort(key=lambda r: (r["country_code"], r["region"]))
         return out
-
-    # -- policy ----------------------------------------------------------
 
     def policy_text(self) -> str:
         return dump_policy(self.policy_engine.policy)
@@ -789,8 +778,6 @@ class AppState:
         _write_json(paths.config_path(), self.config)
         return result
 
-    # -- settings --------------------------------------------------------
-
     def set_setting(self, key: str, value) -> dict:
         if key not in DEFAULT_CONFIG:
             return {"ok": False, "error": f"Unknown setting: {key}"}
@@ -872,8 +859,6 @@ class AppState:
                 p.deny.providers = sorted(p.deny.providers + [name])
 
         return self.update_policy(mutate)
-
-    # -- reporting -------------------------------------------------------
 
     def clusters_payload(self) -> list[dict]:
         policy = self.policy_engine.policy
@@ -1163,8 +1148,7 @@ class AppState:
 
     def status(self) -> dict:
         capture = self.capture.status
-        # Capture already enumerates the game every five seconds; polling it again
-        # here made the UI thread repeat that work every two seconds.
+        # Capture already enumerates the game every five seconds.
         game = capture.get("game")
         if not game:
             now = time.monotonic()

@@ -1,5 +1,3 @@
-"""GitHub release checks, verified downloads and silent installer launch."""
-
 from __future__ import annotations
 
 import hashlib
@@ -62,7 +60,7 @@ def pick_installer(assets: list[dict], version: str) -> dict | None:
 
 
 def latest_release(session: requests.Session | None = None) -> dict:
-    """Return the newest public release, or raise UpdateError."""
+    """Raises UpdateError."""
     http = session or requests
     try:
         response = http.get(

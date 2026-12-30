@@ -136,8 +136,6 @@ class NetWatch(threading.Thread):
         self._retry_delay = REFRESH_S
         self._public: dict[str, bool] = {}
 
-    # -- status -----------------------------------------------------------
-
     @property
     def status(self) -> dict:
         with self._lock:
@@ -166,8 +164,6 @@ class NetWatch(threading.Thread):
     def exe_paths(self) -> tuple[str, ...]:
         with self._lock:
             return self._exes
-
-    # -- lifecycle --------------------------------------------------------
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -317,8 +313,6 @@ class NetWatch(threading.Thread):
             else:
                 self.log("game closed")
             self._on_targets()
-
-    # -- events -----------------------------------------------------------
 
     def _on_event(self, event) -> None:
         # In raw mode pywintrace passes (0, pointer to the event record).

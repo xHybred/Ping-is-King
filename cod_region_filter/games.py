@@ -19,7 +19,7 @@ import psutil
 # Titles whose executable does not follow the "<prefix>-cod.exe" shape.
 GAME_PROCESSES = (
     "modernwarfare.exe",  # Modern Warfare (2019), Warzone 1
-    "blackopscoldwar.exe",  # Black Ops Cold War
+    "blackopscoldwar.exe",
     "vanguard.exe",  # Vanguard, the last title with its own executable name
     "cod.exe",  # Vanguard through CoD HQ, latest release
     "cod_hq.exe",  # CoD HQ launcher

@@ -44,8 +44,6 @@ const state = {
   wizardShown: false,
 };
 
-/* ---------- bridge ---------- */
-
 let bridge;
 function apiReady() {
   bridge ||= new Promise((resolve) => {
@@ -72,8 +70,6 @@ function apiReady() {
 async function call(method, ...args) {
   return (await apiReady())[method](...args);
 }
-
-/* ---------- helpers ---------- */
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
@@ -224,8 +220,6 @@ function ask(title, text, action, danger = false) {
 
 const blocklist = () => (state.boot.summary || {}).mode === "blocklist";
 
-/* ---------- frame ---------- */
-
 function nav(screen) {
   state.screen = screen;
   $$(".nav-item").forEach((el) => {
@@ -346,8 +340,6 @@ const NOTICE_ACTIONS = {
   setup: () => openWizard(1),
 };
 
-/* ---------- dashboard ---------- */
-
 function renderDashboard() {
   const { boot } = state;
   const { current } = boot.state;
@@ -403,8 +395,6 @@ function renderDashboard() {
   $("#matches-table").hidden = !matches.length;
   $("#matches-empty").hidden = matches.length > 0;
 }
-
-/* ---------- map ---------- */
 
 // The land outline in world.js is a Mercator projection at half height.
 const WORLD = 1000;
@@ -616,8 +606,6 @@ function bindMap() {
   });
 }
 
-/* ---------- regions ---------- */
-
 function regionOn(region) {
   const pending = state.region.pending[region.key];
   return pending !== undefined ? pending : blocklist() ? region.permitted : region.allowed;
@@ -730,8 +718,6 @@ async function setRegions(keys, allowed) {
   }
 }
 
-/* ---------- servers ---------- */
-
 async function renderServers() {
   const view = state.server;
   setSegment("#server-tabs", view.tab);
@@ -783,8 +769,6 @@ async function renderHosts() {
   $("#hosts-empty").hidden = providers.length > 0;
 }
 
-/* ---------- rules ---------- */
-
 function setPolicyState(text, kind, hint = "") {
   setText("#policy-state", text);
   $("#policy-state").className = `tag ${kind}`;
@@ -827,8 +811,6 @@ function renderRules() {
   $("#policy-notice").hidden = !summary.empty_allowlist;
   setText("#policy-notice", summary.empty_allowlist ? "Nothing is allowed, so every known server is blocked." : "");
 }
-
-/* ---------- diagnostics ---------- */
 
 const CAPTURE_STATES = {
   starting: "Starting",
@@ -881,8 +863,6 @@ function report() {
   return config.streamer_mode ? text.replace(/\b\d{1,3}(\.\d{1,3}){3}(\/\d+)?\b/g, "Hidden") : text;
 }
 
-/* ---------- settings ---------- */
-
 function renderSettings() {
   const { config, stats = {}, summary = {}, update = {}, version, catalog_update: catalog = {} } = state.boot;
   $$("#themes button").forEach((button) => button.setAttribute("aria-checked", button.dataset.value === (config.theme || "midnight")));
@@ -925,8 +905,6 @@ const RENDER = {
   diagnostics: renderDiagnostics,
   settings: renderSettings,
 };
-
-/* ---------- data flow ---------- */
 
 async function refresh() {
   try {
@@ -1016,8 +994,6 @@ async function mutate(promise, message) {
 }
 
 const setFiltering = (value) => mutate(call("set_filtering", value), value ? "Filtering is on" : "Filtering is off");
-
-/* ---------- setup ---------- */
 
 function recommended() {
   const { boot } = state;
@@ -1110,8 +1086,6 @@ async function closeWizard() {
   await call("set_setting", "wizard_done", true);
   await refresh();
 }
-
-/* ---------- events ---------- */
 
 function segment(selector, handler) {
   on(selector, "click", (event) => {

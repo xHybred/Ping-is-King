@@ -182,8 +182,8 @@ def test_known_server_heartbeat_on_3074_is_control_traffic(tmp_path):
     )
     eng = Engine(cat, PolicyEngine(Policy(allow=AllowSpec(regions=["US-OH"]))))
     eng.policy.set_clusters(cat.clusters())
-    # The recurring 3074 blocks in support logs were one heartbeat a minute,
-    # not a match. Dropping it just disturbs the lobby.
+    # One packet a minute on 3074 is a heartbeat, not a match. Dropping it just
+    # disturbs the lobby.
     verdict = eng.observe("198.51.100.10", 3074, "outbound", 60, now=1000.0)
     assert verdict == {"allow": True, "reason": "Platform traffic", "kind": "platform"}
     cat.close()

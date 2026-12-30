@@ -51,9 +51,8 @@ class Policy:
     deny: DenySpec = field(default_factory=DenySpec)
     max_rtt_ms: int = 0
     soft_mode: SoftMode = field(default_factory=SoftMode)
-    # Safe scope drops only known game-server ranges immediately; everything
-    # else has to look like a live session first. Strict restores the old
-    # behaviour of dropping any endpoint the allowlist rejects.
+    # Strict drops any endpoint the allowlist rejects. Without it only known
+    # game-server ranges drop right away; the rest has to look like a session.
     strict: bool = False
 
 

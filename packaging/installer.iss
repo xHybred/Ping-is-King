@@ -30,8 +30,6 @@ AppMutex=Local\CODPingKing.SingleInstance
 CloseApplications=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
-; Keep the directory a previous install used, so updates land in place even
-; when the user chose a custom folder. New installs get the path above.
 UsePreviousAppDir=yes
 VersionInfoVersion=2.2.0.0
 VersionInfoDescription={#AppName} setup

@@ -189,8 +189,6 @@ class Engine:
         self._joins: dict[str, float] = {}
         self._rtt: dict[str, deque[float]] = {}
 
-    # -- controls --------------------------------------------------------
-
     def set_filtering(self, on: bool, now: float | None = None) -> None:
         now = now if now is not None else time.monotonic()
         with self._lock:
@@ -240,9 +238,7 @@ class Engine:
     def _touch_activity(self, now: float) -> None:
         """Restart the search guard after the game has been quiet for a while.
 
-        The timer starts when filtering starts, so an app left open while the
-        player sits in the menu used to count as a fruitless search and relax
-        before the first queue.
+        Otherwise time spent in the menu counts as a fruitless search.
         """
         if (
             self._filtering
@@ -257,8 +253,6 @@ class Engine:
             self._soft_pinned_ip = None
             self._soft_reason = ""
         self._last_activity = now
-
-    # -- packet path -----------------------------------------------------
 
     def _record(self, ip: str):
         """Look up a range from the cached index.
@@ -420,8 +414,6 @@ class Engine:
             }
         )
 
-    # -- blocking --------------------------------------------------------
-
     def _block_live(self, ip: str, now: float) -> bool:
         fresh = ip not in self._live_blocks
         if fresh and len(self._live_blocks) >= LIVE_BLOCK_LIMIT:
@@ -542,12 +534,11 @@ class Engine:
     def _scope(self, flow: Flow, verdict: dict, now: float, rec) -> dict:
         """Keep automatic filtering away from endpoints that are not a session.
 
-        Matchmaking, lobby and party traffic is short-lived and often lands on
-        cloud ranges the server lists have never seen. Dropping those broke
-        matchmaking for some players, so an endpoint we cannot place gets a
-        short grace window. Once we do know where it is, the policy applies on
-        the first packet; letting a located, denied server run for a second was
-        long enough for the game to commit and load the map.
+        Matchmaking, lobby and party traffic is short-lived and often on cloud
+        ranges the server lists don't have, and dropping it breaks matchmaking,
+        so an endpoint we can't place gets a short grace window. A located one
+        gets the policy on the first packet: one second is enough for the game
+        to commit to a denied server and load the map.
         Explicit rules (deny lists, per-match blocks) always apply.
         """
         if verdict["allow"]:
@@ -556,12 +547,10 @@ class Engine:
             return verdict
         if is_platform_port(flow.port):
             # Lobby, party and voice traffic shares these ports with match
-            # servers. Dropping an idle heartbeat here breaks matchmaking, and
-            # in practice the 3074 servers outside the allowlist were control
-            # traffic, not matches. A match server on 3074 can still be blocked
-            # from its row in Recent matches, which writes an explicit deny.
-            # Provider rules land above as kind "provider", not "deny", so a
-            # host block cannot strand relay traffic here.
+            # servers, and dropping an idle heartbeat breaks matchmaking.
+            # Blocking one from Recent matches writes an explicit deny.
+            # Provider rules are kind "provider", not "deny", so a host block
+            # can't strand relay traffic.
             return {"allow": True, "reason": "Platform traffic", "kind": "platform"}
         if verdict.get("kind") != "unknown" or (rec is not None and rec.known_server):
             return verdict
@@ -607,8 +596,6 @@ class Engine:
             # A queue scan rejects dozens of datacenters in a second; say so
             # once instead of leaving a reader to count the lines.
             self.log("blocked 10 endpoints in under 2s (matchmaking scan)")
-
-    # -- match detection -------------------------------------------------
 
     def tick(self, now: float | None = None) -> None:
         now = now if now is not None else time.monotonic()
@@ -691,8 +678,7 @@ class Engine:
             rec = self._record(flow.ip)
             if rec is not None and rec.is_service:
                 continue
-            # A game server can sit on a platform port, and skipping the port
-            # outright is why some matches never showed a current server.
+            # A game server can sit on a platform port.
             if is_platform_port(flow.port) and not (
                 rec is not None and rec.known_server
             ):
@@ -802,8 +788,6 @@ class Engine:
             if self._flows[k] is self._current:
                 continue
             del self._flows[k]
-
-    # -- reporting -------------------------------------------------------
 
     def current_match(self) -> dict | None:
         with self._lock:

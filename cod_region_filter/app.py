@@ -174,9 +174,8 @@ def main(argv: list[str] | None = None) -> int:
         if quitting:
             return
         quitting = True
-        # Do not tear down from pystray's callback thread: stopping the icon
-        # from inside its own menu loop can block, which is why Quit used to
-        # leave the process alive. A worker thread owns the shutdown instead.
+        # Stopping the icon from inside pystray's own menu loop can block and
+        # leave the process alive.
         threading.Thread(target=quit_now, name="quit", daemon=True).start()
 
     def quit_now() -> None:

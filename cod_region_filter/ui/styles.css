@@ -109,8 +109,6 @@ i[data-icon] svg { width: 16px; height: 16px; fill: none; stroke: currentColor; 
 .fair { color: var(--warn); }
 .poor { color: var(--bad); }
 
-/* frame */
-
 #app { display: grid; grid-template-columns: 224px minmax(0, 1fr); height: 100vh; }
 .rail { display: flex; flex-direction: column; padding: 20px 12px 12px; border-right: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 22px; font-size: 14px; }
@@ -164,8 +162,6 @@ i[data-icon] svg { width: 16px; height: 16px; fill: none; stroke: currentColor; 
 .stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .stack > * { flex: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
-
-/* parts */
 
 .card { min-width: 0; padding: 18px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: var(--shadow); }
 .card.flush { padding: 0; overflow: hidden; }
@@ -249,8 +245,6 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; heigh
 .result { font-weight: 600; }
 .empty { padding: 14px 20px 22px; color: var(--muted); }
 
-/* notices */
-
 .notices { display: grid; gap: 8px; padding: 0 28px; }
 .notices:not(:empty) { margin-bottom: 14px; }
 .notice { --tone: var(--warn); display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 16px; border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--tone) 9%, transparent); }
@@ -258,8 +252,6 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; heigh
 .notice p { flex: 1; color: var(--muted); }
 .notice strong { color: var(--text); margin-right: 6px; }
 .notice .buttons { flex: none; flex-wrap: nowrap; }
-
-/* dashboard */
 
 .dash-top { display: grid; grid-template-columns: minmax(0, 1fr) 316px; gap: 14px; }
 .hero { display: flex; flex-direction: column; gap: 14px; min-height: 226px; padding: 22px 24px 20px; }
@@ -280,8 +272,6 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; heigh
 .yours div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .yours div:first-child { border-top: 0; }
 .yours div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* regions */
 
 .map-card { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .map-shell { position: relative; flex: 1; min-height: 0; background: var(--sea); overflow: hidden; }
@@ -333,16 +323,12 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; heigh
 .region-foot .btn { padding-inline: 10px; }
 .region-foot .btn-primary { margin-right: auto; }
 
-/* servers */
-
 .table-card { display: flex; flex-direction: column; }
 .toolbar { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
 .toolbar .search { flex: 0 1 280px; }
 .toolbar > .muted { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .scroll-box { max-height: 260px; overflow-y: auto; }
-
-/* rules */
 
 .editor-card { display: flex; flex-direction: column; }
 .editor-card .card-head p { user-select: text; overflow-wrap: anywhere; }
@@ -357,8 +343,6 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; heigh
 .order-list li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--hover); }
 .order-list strong, .order-list span { display: block; }
 .order-list span { color: var(--muted); font-size: 12px; }
-
-/* settings and diagnostics */
 
 .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 0; border-top: 1px solid var(--line); }
 .card-head + .row { border-top: 0; padding-top: 2px; }
@@ -376,8 +360,6 @@ label.row { cursor: pointer; }
 .kv + .hint { margin: 10px 0 14px; }
 .about { display: flex; align-items: center; gap: 28px; }
 .about p { color: var(--muted); font-size: 12px; }
-
-/* dialogs and toasts */
 
 dialog { width: min(440px, calc(100vw - 48px)); padding: 24px; border: 1px solid var(--line-strong); border-radius: 16px; color: var(--text); background: var(--card); box-shadow: var(--shadow-high); }
 dialog[open] { animation: rise 160ms ease-out; }

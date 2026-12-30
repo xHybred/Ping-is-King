@@ -208,8 +208,7 @@ class Api:
 
     def quit(self) -> dict:
         # Answer the UI first, then exit from a worker. os._exit skips pywebview
-        # teardown on purpose; the previous taskkill approach left ghost tray
-        # icons and sometimes failed entirely.
+        # teardown on purpose; taskkill leaves ghost tray icons and can fail.
         threading.Thread(target=self._quit_soon, name="api-quit", daemon=True).start()
         return {"ok": True}
 

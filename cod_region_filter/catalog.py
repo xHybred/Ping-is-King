@@ -282,9 +282,8 @@ class Catalog:
     def _migrate(self) -> None:
         """Add columns introduced after a catalog was first created.
 
-        Existing installs keep their observed ranges and match history; the
-        provider, ASN and match-server columns are new, and bundled seed data
-        fills the location fields in later.
+        Existing installs keep their observed ranges and match history; bundled
+        seed data fills the location fields in later.
         """
         have = {row["name"] for row in self._conn.execute("PRAGMA table_info(ranges)")}
         if "asn" not in have:
@@ -351,8 +350,6 @@ class Catalog:
         with self._lock:
             self.flush()
             self._conn.close()
-
-    # -- seeding ---------------------------------------------------------
 
     def is_empty(self) -> bool:
         row = self._conn.execute("SELECT COUNT(*) AS n FROM ranges").fetchone()
@@ -437,8 +434,6 @@ class Catalog:
         payload = json.loads(community.read_text(encoding="utf-8"))
         return self.import_geo(payload.get("records", []), "community_geo", 0.55)
 
-    # -- observation -----------------------------------------------------
-
     def observe(
         self, ip: str, size: int, rtt_ms: float | None = None, cidr: str | None = None
     ) -> str:
@@ -513,8 +508,6 @@ class Catalog:
             # not invalidate the index. A new range still has to be visible.
             for cidr in inserted:
                 self._touch_range(cidr)
-
-    # -- published host ranges ---------------------------------------------
 
     def set_hosts(self, records: Iterable[RangeRecord]) -> Counter:
         """Use the hosts' own range lists and correct stored rows with them.
@@ -715,8 +708,6 @@ class Catalog:
             self._conn.commit()
             self._touch()
         return count
-
-    # -- reads -----------------------------------------------------------
 
     @staticmethod
     def _range_record(r: sqlite3.Row) -> RangeRecord:

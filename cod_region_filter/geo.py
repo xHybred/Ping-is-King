@@ -4,10 +4,9 @@ Runs in a background thread so a slow or rate-limited lookup never blocks
 packet handling. Failures are silent: an unresolved endpoint stays
 unclassified and is handled by the policy's unknown rule.
 
-ipwho.is is used over HTTPS because its free tier allows it. The previous
-provider only offered plaintext on the free plan, which exposed lookups and
-let a network path spoof locations. Free tier is 1,000 requests/day per
-client address; only unclassified game ranges are ever looked up.
+ipwho.is has HTTPS on its free tier; over plaintext, lookups are exposed and
+locations can be spoofed. The free tier is 1,000 requests/day per client
+address; only unclassified game ranges are ever looked up.
 """
 
 from __future__ import annotations
