@@ -4,11 +4,13 @@
 
 # COD Ping King (PiK)
 
-PiK (Ping is King, or Ping King) stops Call of Duty from putting you into distant servers with higher ping as a part of its SBMM matchmaking process. Pick the regions you want to play in & the rest get blocked. Ping should always be #1 regardless of a player's skill level.
+PiK (Ping is King) stops Call of Duty from putting you into distant servers with higher ping as a part of its SBMM matchmaking process. Pick the low-ping regions you want to play in & the rest get blocked. Ping should always be #1 regardless of a player's skill level.
+
+Disclaimer: This tool is not designed to 'defeat' SBMM like other tools that intentionally send some packets to low populated servers. This only restricts matchmaking to servers close to you, which is a functionality some routers already have. Only allowing regions that are far away will not work with this app, its focus is purely on connection quality.
 
 **[Download the latest version](https://github.com/xHybred/Ping-is-King/releases/latest)** (Windows 10 & 11)
 
-Works with Modern Warfare (2019) and every COD on PC since.
+Works starting from Modern Warfare (2019) onward.
 
 ![Regions](docs/screenshots/regions.png)
 
@@ -19,7 +21,7 @@ Works with Modern Warfare (2019) and every COD on PC since.
 - Block a region mid-match, or a single server from your recent matches
 - Block a whole hosting company
 - Ctrl+Alt+P turns filtering on & off in game
-- Streamer mode, which hides your home and server addresses
+- Streamer mode (for content creators reviewing the app) which hides your home and server addresses
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -28,8 +30,6 @@ Works with Modern Warfare (2019) and every COD on PC since.
 - Sometimes a new server slips through and you get dropped while joining.
 - Some Amazon & Microsoft server locations are wrong.
 - Stuck on "Waiting for relay" usually means you blocked a hosting company that also runs the lobby.
-
-An Activision patch has blocked this tool before, and it isn't affiliated with or endorsed by them. Use it at your own risk.
 
 For anything else, ask on [Discord](https://discord.com/invite/dc74er8TJF).
 
@@ -55,3 +55,5 @@ If you like my content, consider donating on either [Patreon](https://www.patreo
 [YouTube](https://www.youtube.com/c/Hybred) - [Twitter/X](https://x.com/TheHybred)
 
 Call of Duty is a trademark of Activision Publishing, Inc.
+
+This tool isn't affiliated with or endorsed by any relevant party affiliated with Call of Duty, including Activision.
