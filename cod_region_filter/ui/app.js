@@ -9,6 +9,7 @@ const ICONS = {
   settings: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.3M12 18.2v2.3M3.5 12h2.3M18.2 12h2.3M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="m15.5 15.5 4 4"/>',
   plus: '<path d="M12 6v12M6 12h12"/>',
+  heart: '<path d="M12 20 4.7 12.6a4.7 4.7 0 0 1 6.6-6.7l.7.7.7-.7a4.7 4.7 0 0 1 6.6 6.7Z"/>',
   minus: '<path d="M6 12h12"/>',
   home: '<path d="m4.5 11.5 7.5-7 7.5 7M6.5 10v9.5h11V10"/>',
   world: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16"/>',
@@ -219,6 +220,19 @@ function ask(title, text, action, danger = false) {
 }
 
 const blocklist = () => (state.boot.summary || {}).mode === "blocklist";
+
+function openDonate(title) {
+  $("#donate-title").textContent = title;
+  $("#donate").showModal();
+}
+
+function showUpdated() {
+  const { just_updated: updated, config, version } = state.boot;
+  if (!updated || !config.wizard_done || document.hidden || $("dialog[open]")) return;
+  state.boot.just_updated = false;
+  openDonate(`Updated to ${version}`);
+  call("seen_update");
+}
 
 function nav(screen) {
   state.screen = screen;
@@ -917,6 +931,7 @@ async function refresh() {
       state.wizardShown = true;
       openWizard(1);
     }
+    showUpdated();
   } catch (error) {
     toast(error.message || String(error), "bad");
   }
@@ -936,6 +951,7 @@ async function poll() {
     }
     await followUpdate(update, data.update);
     renderFrame();
+    showUpdated();
     // The server list only changes on request; rebuilding it would lose the scroll position.
     if (state.screen !== "servers") RENDER[state.screen]();
   } catch {
@@ -1113,6 +1129,13 @@ function bindFrame() {
   $$("[data-go]").forEach((el) => el.addEventListener("click", () => nav(el.dataset.go)));
   on("#power-switch", "change", (event) => setFiltering(event.target.checked));
   on("#rail-update", "click", beginUpdate);
+  on("#rail-donate", "click", () => openDonate("Donate"));
+  on("#donate", "click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    $("#donate").close();
+    if (button.dataset.donate) call("open_donation", button.dataset.donate);
+  });
   on("#notices", "click", (event) => {
     const button = event.target.closest("[data-notice]");
     if (button) NOTICE_ACTIONS[button.dataset.notice]();

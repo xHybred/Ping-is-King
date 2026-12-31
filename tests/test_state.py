@@ -471,3 +471,57 @@ def test_status_names_the_game_either_way(state):
     assert state.status()["game"] == "cod.exe"
     state._game_cache = None
     assert state.status()["game"] == ""
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (None, False),
+        ({}, True),
+        ({"last_version": "2.1.0"}, True),
+        ({"last_version": "2.2.0"}, False),
+        ({"last_version": "9.0.0"}, False),
+    ],
+)
+def test_update_is_reported_once_and_never_on_a_fresh_install(
+    tmp_path, monkeypatch, config, expected
+):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    from cod_region_filter import paths, state as state_mod
+
+    monkeypatch.setattr(state_mod, "APP_VERSION", "2.2.0")
+    if config is not None:
+        state_mod._write_json(paths.config_path(), config)
+
+    app = state_mod.AppState()
+    try:
+        assert app.just_updated is expected
+        app.seen_update()
+    finally:
+        app.shutdown()
+
+    again = state_mod.AppState()
+    try:
+        assert again.just_updated is False
+        assert again.config["last_version"] == "2.2.0"
+    finally:
+        again.shutdown()
+
+
+def test_update_is_not_reported_when_the_config_cannot_be_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    from cod_region_filter import paths, state as state_mod
+
+    state_mod._write_json(paths.config_path(), {"last_version": "0.0.1"})
+
+    def refuse(path, data):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(state_mod, "_write_json", refuse)
+    app = state_mod.AppState()
+    try:
+        assert app.just_updated is False
+    finally:
+        app.shutdown()

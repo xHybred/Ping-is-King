@@ -4,6 +4,7 @@ window.demoApi = (() => {
   const query = new URLSearchParams(location.search);
   const VERSION = "2.2.0";
   const offer = query.has("update") ? "2.3.0" : "";
+  let updated = query.has("updated");
   const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
   const OK = { ok: true, errors: [], warnings: [] };
 
@@ -184,6 +185,7 @@ max_rtt_ms: ${policy.max_rtt_ms}
     bootstrap: () => ({
       ...api.poll(),
       version: VERSION,
+      just_updated: updated,
       config: { ...config },
       streamer: config.streamer_mode,
       policy_text: config.streamer_mode ? "" : text(),
@@ -283,6 +285,8 @@ max_rtt_ms: ${policy.max_rtt_ms}
     restart_capture: () => OK,
     read_log: () => ({ ok: true, text: "Sample log" }),
     open_folder: () => OK,
+    open_donation: () => OK,
+    seen_update: () => { updated = false; return OK; },
     relaunch_admin: () => ({ ok: false, error: "Not available in the preview." }),
     quit: () => OK,
     export_csv: () => ({ ok: true, path: "%APPDATA%\\cod-ping-king\\server-catalog.csv" }),

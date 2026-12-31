@@ -125,6 +125,7 @@ i[data-icon] svg { width: 16px; height: 16px; fill: none; stroke: currentColor; 
 .nav-item.is-active { color: var(--text); background: var(--hover); font-weight: 600; }
 .nav-item.is-active i { color: var(--accent); }
 .nav-badge { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--bad); }
+.rail-donate { margin-bottom: 8px; }
 .rail-update {
   padding: 8px 12px; margin-bottom: 8px; border-radius: 10px; text-align: left; font-weight: 600;
   color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);

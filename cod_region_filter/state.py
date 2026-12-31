@@ -53,6 +53,8 @@ DEFAULT_CONFIG = {
     "theme": "midnight",
     "check_updates": True,
     "game_exes": [],
+    # Empty when the last build that ran didn't store its version yet.
+    "last_version": "",
 }
 
 
@@ -100,7 +102,16 @@ class AppState:
     def __init__(self, log=None) -> None:
         self.log = log or (lambda *_: None)
         paths.migrate_legacy()
+        had_config = paths.config_path().exists()
         self.config = _read_json(paths.config_path(), DEFAULT_CONFIG)
+        last_version = str(self.config["last_version"])
+        # Stays set until the UI has shown it, because the app can start in the tray.
+        # A config that can't be saved would bring it back on every start.
+        self.just_updated = (
+            had_config and updates.is_newer(APP_VERSION, last_version) and self._save_version()
+        )
+        if not self.just_updated and last_version != APP_VERSION:
+            self.seen_update()
         self.config["theme"] = titlebar.normalise(self.config.get("theme", "midnight"))
         if self.config.get("start_with_windows"):
             # An upgrade may have kept the setting without the logon task, and
@@ -777,6 +788,19 @@ class AppState:
         self.config["wizard_done"] = True
         _write_json(paths.config_path(), self.config)
         return result
+
+    def seen_update(self) -> None:
+        self.just_updated = False
+        self.config["last_version"] = APP_VERSION
+        self._save_version()
+
+    def _save_version(self) -> bool:
+        try:
+            _write_json(paths.config_path(), self.config)
+        except OSError as exc:
+            self.log(f"could not save the version: {exc}")
+            return False
+        return True
 
     def set_setting(self, key: str, value) -> dict:
         if key not in DEFAULT_CONFIG:

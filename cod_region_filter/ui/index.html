@@ -27,6 +27,7 @@
       <button class="nav-item" data-screen="settings"><i data-icon="settings"></i>Settings</button>
     </nav>
 
+    <button class="nav-item rail-donate" id="rail-donate"><i data-icon="heart"></i>Donate</button>
     <button class="rail-update" id="rail-update" hidden></button>
     <label class="power" title="Ctrl+Alt+P turns filtering on or off, even in the game">
       <span class="dot" id="power-dot"></span>
@@ -363,6 +364,15 @@
   <div class="dialog-foot">
     <button class="btn" id="confirm-no">Cancel</button>
     <button class="btn btn-primary" id="confirm-yes"></button>
+  </div>
+</dialog>
+<dialog id="donate" aria-labelledby="donate-title">
+  <h2 id="donate-title"></h2>
+  <p>Everything I make is free. If this app helped you, you can say thanks with a donation on Ko-fi or Patreon. It goes toward the hardware, tools &amp; games I test with.</p>
+  <div class="dialog-foot">
+    <button class="btn btn-ghost" id="donate-close">Close</button>
+    <button class="btn" data-donate="patreon">Patreon</button>
+    <button class="btn btn-primary" data-donate="kofi">Donate $5 on Ko-fi</button>
   </div>
 </dialog>
 <dialog id="wizard" class="wizard" aria-labelledby="wizard-title"></dialog>

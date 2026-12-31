@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import threading
 import time
 
 from . import games, paths
 from .state import APP_VERSION, AppState, relaunch_as_admin
+
+DONATE_LINKS = {
+    "kofi": "https://ko-fi.com/hybred",
+    "patreon": "https://www.patreon.com/c/Hybred",
+}
 
 
 class Api:
@@ -31,6 +37,7 @@ class Api:
             }
         return {
             "version": APP_VERSION,
+            "just_updated": self.state.just_updated,
             "elevated": status["elevated"],
             "driver": status["driver"],
             "driver_error": status["driver_error"],
@@ -182,6 +189,21 @@ class Api:
             # The helper waits for this process to exit before running Setup.
             threading.Thread(target=self._quit_soon, name="update-quit", daemon=True).start()
         return result
+
+    def seen_update(self) -> dict:
+        self.state.seen_update()
+        return {"ok": True}
+
+    def open_donation(self, which: str) -> dict:
+        url = DONATE_LINKS.get(which)
+        if url is None:
+            return {"ok": False, "error": "unknown link"}
+        try:
+            # Explorer isn't elevated, so the browser doesn't start as administrator.
+            subprocess.Popen(["explorer.exe", url])
+            return {"ok": True}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
 
     def open_folder(self, which: str = "policy") -> dict:
         target = {
