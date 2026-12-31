@@ -12,6 +12,14 @@ Disclaimer: This tool is not designed to 'defeat' SBMM like other tools that int
 
 Works starting from Modern Warfare (2019) onward.
 
+Everything I make is free. If this app helped you, you can say thanks with a donation on [Ko-fi](https://ko-fi.com/hybred) or [Patreon](https://www.patreon.com/c/Hybred). It goes toward the hardware, tools & games I test with.
+
+<p>
+  <a href="https://ko-fi.com/hybred"><img src="docs/images/donate-kofi.png" alt="Donate $5 on Ko-fi" height="44"></a>
+  &nbsp;
+  <a href="https://www.patreon.com/c/Hybred"><img src="docs/images/donate-patreon.png" alt="Support on Patreon" height="44"></a>
+</p>
+
 ![Regions](docs/screenshots/regions.png)
 
 ## Features
@@ -49,8 +57,6 @@ python main.py
 ## Credits
 
 Server lists by [hudra0 (Geomate)](https://github.com/hudra0/geomate) and [zFF2 (cod-server-list)](https://github.com/zFF2/cod-server-list).
-
-If you like my content, consider donating on either [Patreon](https://www.patreon.com/c/Hybred) or [Ko-fi](https://ko-fi.com/hybred). I make all my content for free, but it costs me a lot of time to maintain these tools.
 
 [YouTube](https://www.youtube.com/c/Hybred) - [Twitter/X](https://x.com/TheHybred)
 
