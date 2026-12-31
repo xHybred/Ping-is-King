@@ -565,7 +565,7 @@ class AppState:
             except OSError as exc:
                 return {
                     "ok": False,
-                    "errors": [f"Could not write the policy file: {exc}"],
+                    "errors": [f"Couldn't save the rules file: {exc}"],
                     "warnings": [],
                 }
             self.policy_engine.set_policy(p)
@@ -633,7 +633,7 @@ class AppState:
         try:
             cidr = cidr_for(ip)
         except ValueError:
-            return {"ok": False, "error": f"{ip} is not a valid address."}
+            return {"ok": False, "error": f"{ip} isn't a valid address."}
 
         rec = self.catalog.index().find(ip)
         if blocked and (
@@ -681,7 +681,7 @@ class AppState:
     def detect_home(self) -> dict:
         result = geo.lookup_self()
         if not result:
-            return {"ok": False, "error": "Your location could not be found."}
+            return {"ok": False, "error": "Your location couldn't be found."}
         self.set_home(result["lat"], result["lon"])
         return {"ok": True, "home": result}
 
@@ -1033,7 +1033,7 @@ class AppState:
             self._finish_update_check(error=str(exc))
             return
         except Exception as exc:
-            self._finish_update_check(error=f"Could not check for updates: {exc}")
+            self._finish_update_check(error=f"Couldn't check for updates: {exc}")
             return
         newer = updates.is_newer(release.get("version", ""), APP_VERSION)
         with self._update_lock:
@@ -1140,7 +1140,7 @@ class AppState:
         except updates.UpdateError as exc:
             return {"ok": False, "error": str(exc)}
         except OSError as exc:
-            return {"ok": False, "error": f"Could not start the installer: {exc}"}
+            return {"ok": False, "error": f"Couldn't start the installer: {exc}"}
         with self._update_lock:
             self._update["installing"] = True
         self.log(f"update installer launched: {installer.name}")
@@ -1227,11 +1227,11 @@ class AppState:
                         f"{len(data['report'])} sources."
                     )
             else:
-                message = "The server lists could not be reached."
+                message = "The server lists couldn't be reached."
             report = data["report"]
         except Exception as exc:
             self._logger.exception("catalog update failed")
-            message = f"The server list could not be updated: {exc}"
+            message = f"The server list couldn't be updated: {exc}"
             report = []
         with self._catalog_lock:
             self._catalog_update.update(

@@ -203,9 +203,9 @@ def dump(policy: Policy) -> str:
     header = (
         "# COD Ping King rules\n"
         "# mode: allowlist plays only on what allow lists, blocklist on everything deny does not list.\n"
-        "# unknown: allow or deny servers whose location is not known yet.\n"
+        "# unknown: allow or deny servers whose location isn't known yet.\n"
         "# providers: company names from Servers > Hosting companies. deny wins over allow.\n"
-        "# A file with errors is not applied.\n"
+        "# A file with errors isn't applied.\n"
     )
     return header + yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
 

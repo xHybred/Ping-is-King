@@ -15,7 +15,7 @@ const ICONS = {
 };
 
 const SCREENS = {
-  dashboard: ["Dashboard", "The server you are on and the ones before it."],
+  dashboard: ["Dashboard", "The server you're on and the ones before it."],
   regions: ["Regions", "Pick the places that may host your matches."],
   servers: ["Servers", "Every server the app knows, and whether you can be put on it."],
   rules: ["Rules", "Edit the rules file directly for finer control."],
@@ -154,7 +154,7 @@ const REASONS = [
   [/^(Region denied|Denied region)/, "Region is blocked"],
   [/^Denied country/, "Country is blocked"],
   [/^Provider (.+) blocked$/, "$1 is blocked"],
-  [/^Provider (.+) not allowed$/, "$1 is not one of your hosts"],
+  [/^Provider (.+) not allowed$/, "$1 isn't one of your hosts"],
   [/^RTT (\d+) ms over limit$/, "$1 ms is over your ping limit"],
   [/^Unclassified endpoint/, "Location unknown"],
   [/^Filtering off$/, "Filtering was off"],
@@ -282,7 +282,7 @@ function renderNotices() {
     add("The app can't see game traffic, so nothing is blocked.", captureError(), [["retry", "Try again"]]);
   }
   if (boot.policy_error) {
-    add("Your last rules edit was not applied.", boot.policy_error, [["rules", "Open Rules"]]);
+    add("Your last rules edit wasn't applied.", boot.policy_error, [["rules", "Open Rules"]]);
   }
 
   const info = live.blocked_info;
@@ -299,20 +299,20 @@ function renderNotices() {
 
   const cancelled = live.last_cancelled;
   if (cancelled && cancelled.at !== state.dismissed.cancel && Date.now() / 1000 - cancelled.at < 600) {
-    add("Match blocked.", `${cancelled.city || "The server"} is not allowed by your rules${cancelled.duration_s ? `, so you were cut off after ${duration(cancelled.duration_s)}` : ""}.`,
+    add("Match blocked.", `${cancelled.city || "The server"} isn't allowed by your rules${cancelled.duration_s ? `, so you were cut off after ${duration(cancelled.duration_s)}` : ""}.`,
       [["cancel-dismiss", "Dismiss"]]);
   }
   if (!boot.config.wizard_done && !CLEAN) {
     add("Nothing is blocked yet.", "Choose the regions you want to play in.", [["setup", "Set up"]], "info");
   }
-  if (state.demo && !CLEAN) add("Preview.", "You are looking at sample data.", [], "info");
+  if (state.demo && !CLEAN) add("Preview.", "You're looking at sample data.", [], "info");
   setHTML("#notices", notices.slice(0, 2).join(""));
 }
 
 const NOTICE_ACTIONS = {
   async elevate() {
     const result = await call("relaunch_admin");
-    if (!result.ok) toast(failure(result, "Windows did not grant administrator rights."), "bad");
+    if (!result.ok) toast(failure(result, "Windows didn't grant administrator rights."), "bad");
   },
   async retry() {
     const result = await call("restart_capture");
@@ -367,7 +367,7 @@ function renderDashboard() {
     $("#hero-tag").className = "tag";
     setText("#hero-tag", boot.game ? "Ready" : "Game closed");
     setText("#hero-why", fresh ? `Just blocked a server: ${reason(denied.reason)}` : "");
-    setText("#hero-city", boot.game ? "No match yet" : "Call of Duty is not running");
+    setText("#hero-city", boot.game ? "No match yet" : "Call of Duty isn't running");
     setText("#hero-place", boot.game ? "Your server shows up here when a match starts." : "Start the game and this screen fills in by itself.");
   }
 
@@ -951,7 +951,7 @@ async function followUpdate(before, now) {
   }
   if (!now.downloading && !now.downloaded && (before.downloading || (state.updateRequested && now.error))) {
     state.updateRequested = false;
-    toast(now.error || "The update could not be downloaded.", "bad");
+    toast(now.error || "The update couldn't be downloaded.", "bad");
   }
   if (now.downloaded && state.updateRequested) {
     state.updateRequested = false;
@@ -961,7 +961,7 @@ async function followUpdate(before, now) {
 
 async function installUpdate() {
   const result = await call("install_update");
-  if (!result.ok) toast(failure(result, "The installer could not start."), "bad");
+  if (!result.ok) toast(failure(result, "The installer couldn't start."), "bad");
 }
 
 async function beginUpdate() {
@@ -970,7 +970,7 @@ async function beginUpdate() {
   if (!await ask(`Install version ${update.version}?`, "The app closes, updates and opens again. Your regions, rules and match history stay.", "Install")) return;
   if (update.downloaded) return installUpdate();
   const result = await call("download_update");
-  if (!result.ok) return toast(failure(result, "The update could not be downloaded."), "bad");
+  if (!result.ok) return toast(failure(result, "The update couldn't be downloaded."), "bad");
   state.updateRequested = true;
   poll();
 }
@@ -980,7 +980,7 @@ async function mutate(promise, message) {
   try {
     const result = await promise;
     const ok = !(result && result.ok === false);
-    if (!ok) toast(failure(result, "That change was not accepted."), "bad");
+    if (!ok) toast(failure(result, "That change didn't save."), "bad");
     else if ((result.warnings || []).length) toast(result.warnings.join(" "), "bad");
     else toast(message);
     await refresh();
@@ -1001,7 +1001,7 @@ function recommended() {
     .sort((a, b) => a.avg_rtt_ms - b.avg_rtt_ms);
   if (measured.length) return { text: `These regions gave you ${RECOMMENDED_MS} ms or less.`, regions: measured };
   const home = homeOf(boot);
-  if ((boot.policy_home || {}).hidden) return { text: "There are no pings to go by yet, so the six regions closest to you are used.", regions: [] };
+  if ((boot.policy_home || {}).hidden) return { text: "You don't have any pings yet, so these are the six regions closest to you.", regions: [] };
   if (!home) return { text: "There are no pings to go by yet, so these are the six regions with the most servers.", regions: (boot.regions || []).slice().sort((a, b) => b.server_count - a.server_count).slice(0, 6) };
   const rad = Math.PI / 180;
   const distance = (r) => Math.acos(Math.min(1, Math.sin(r.lat * rad) * Math.sin(home.lat * rad)
@@ -1068,14 +1068,14 @@ function openWizard(step, error = "") {
       button("next").disabled = true;
       setText('[data-wiz="next"]', "Looking");
       const result = await call("detect_home");
-      if (!result.ok) return openWizard(2, "Your location could not be found. You can set it on the Regions map later.");
+      if (!result.ok) return openWizard(2, "Your location couldn't be found. You can set it on the Regions map later.");
       state.view = null;
       await refresh();
       return openWizard(2);
     }
     button("next").disabled = true;
     const result = await call("apply_recommended", RECOMMENDED_MS);
-    if (result.ok === false) return openWizard(3, failure(result, "The regions could not be saved."));
+    if (result.ok === false) return openWizard(3, failure(result, "The regions couldn't be saved."));
     await closeWizard();
     toast("You're set. Filtering is on for your regions.");
   };
@@ -1102,7 +1102,7 @@ function setting(selector, key, message = () => "") {
 
 async function save(method, ...args) {
   const result = await call(method, ...args);
-  toast(result.ok ? `Saved to ${result.path}` : failure(result, "The file could not be saved."), result.ok ? "" : "bad");
+  toast(result.ok ? `Saved to ${result.path}` : failure(result, "The file couldn't be saved."), result.ok ? "" : "bad");
 }
 
 function bindFrame() {
@@ -1261,7 +1261,7 @@ function bindRules() {
   on("#policy-save", "click", async () => {
     clearTimeout(timer);
     const result = await call("save_policy", $("#policy-editor").value);
-    if (!result.ok) return setPolicyState("Has errors", "bad", failure(result, "The rules could not be saved."));
+    if (!result.ok) return setPolicyState("Has errors", "bad", failure(result, "The rules couldn't be saved."));
     state.policyDirty = false;
     await refresh();
     toast((result.warnings || []).join(" ") || "Rules saved");
@@ -1279,7 +1279,7 @@ function bindDiagnostics() {
   on("#copy-log", "click", async () => {
     const result = await call("read_log");
     if (result.ok) copy(result.text, "Log copied");
-    else toast(failure(result, "The log could not be read."), "bad");
+    else toast(failure(result, "The log couldn't be read."), "bad");
   });
   on("#open-log", "click", () => call("open_folder", "log"));
   on("#quit-app", "click", async () => {
@@ -1306,14 +1306,14 @@ function bindSettings() {
   segment("#set-unknown", (value) => mutate(call("set_unknown", value)));
   on("#check-updates", "click", async () => {
     const result = await call("check_updates");
-    if (!result.ok) return toast(failure(result, "Could not check for updates."), "bad");
+    if (!result.ok) return toast(failure(result, "Couldn't check for updates."), "bad");
     state.updateChecking = true;
     poll();
   });
   on("#install-update", "click", beginUpdate);
   on("#update-catalog", "click", async () => {
     const result = await call("update_catalog");
-    if (!result.ok) return toast(failure(result, "The update could not start."), "bad");
+    if (!result.ok) return toast(failure(result, "The update couldn't start."), "bad");
     poll();
   });
   on("#export-discovered", "click", () => save("export_discovered"));

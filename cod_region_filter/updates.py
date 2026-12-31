@@ -69,7 +69,7 @@ def latest_release(session: requests.Session | None = None) -> dict:
             headers={"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT},
         )
     except requests.RequestException as exc:
-        raise UpdateError(f"Could not reach GitHub: {exc}") from exc
+        raise UpdateError(f"Couldn't reach GitHub: {exc}") from exc
     if response.status_code == 404:
         raise UpdateError("No releases are published yet.")
     if response.status_code == 403:
@@ -153,9 +153,9 @@ def download(
             raise UpdateError("The download stopped early. Try again.")
         actual = digest.hexdigest()
         if expected_sha256 and actual != expected_sha256.lower():
-            raise UpdateError("The downloaded installer did not match its checksum.")
+            raise UpdateError("The downloaded installer didn't match its checksum.")
         if not _looks_like_installer(part):
-            raise UpdateError("The downloaded file is not a Windows installer.")
+            raise UpdateError("The downloaded file isn't a Windows installer.")
         part.replace(target)
         return target
     except Exception:
